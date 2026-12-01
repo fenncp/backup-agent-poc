@@ -2,13 +2,13 @@ use std::time::Instant;
 
 mod config;
 mod metrics;
-mod reader_tokio;
+mod reader_fs_tokio;
 mod reader_mpsc;
 mod reader;
 mod uploader;
 
 // use reader as file_reader;
-// use reader_tokio as file_reader;
+// use reader_fs_tokio as file_reader;
 use reader_mpsc as file_reader;
 
 
