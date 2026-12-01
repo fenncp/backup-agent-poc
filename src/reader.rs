@@ -1,7 +1,7 @@
 // reads files from given directory
 use std::{fs::{self, DirEntry}, io, path::PathBuf};
 
-pub fn get_files_list(output_dir: &str) -> io::Result<Vec<DirEntry>> {
+pub async fn get_files_list(output_dir: &str) -> io::Result<Vec<DirEntry>> {
     let mut dir_to_process = vec![PathBuf::from(output_dir)];
     let mut files_list = Vec::new();
 

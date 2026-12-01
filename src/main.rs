@@ -2,16 +2,22 @@ use std::time::Instant;
 
 mod config;
 mod metrics;
+mod reader_tokio;
 mod reader;
 mod uploader;
 
+// use reader_tokio as reader;
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let start = Instant::now();
 
     let output_dir = "../../test-data";
 
-    let files_list = match reader::get_files_list(output_dir) {
+
+    // GET LIST OF FILES TO BACKUP
+    let files_list = match reader::get_files_list(output_dir).await {
         Ok(files) => files,
         Err(e) => {
             eprintln!("Error Reading Files list {}", e.to_string());
@@ -19,7 +25,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
 
-    println!("{:?}", files_list.len());
+    println!("Files Found: {:?}", files_list.len());
+
+    // CHUNKING
+
+    // STORE METADATA AND BACKUP STATUS OF EACH FILE
+
+    // UPLOAD FILES BY CHUNK TO SAS URL
+
+
     println!("Total Time taken: {:?}", start.elapsed());
 
     Ok(())
