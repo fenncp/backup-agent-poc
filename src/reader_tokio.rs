@@ -1,7 +1,8 @@
 // reads files from given directory
-use std::{fs::{self, DirEntry}, io, path::PathBuf, sync::{Arc, Mutex}};
+use std::{io, path::PathBuf, sync::{Arc, Mutex}};
+use std::{fs::{self, DirEntry}};
 use thiserror::Error;
-use tokio::task::{JoinError, JoinSet};
+use tokio::{sync::Semaphore, task::{JoinError, JoinSet}};
 
 #[derive(Debug, Error)]
 pub enum ReaderError {
@@ -32,6 +33,10 @@ pub async fn get_files_list(output_dir: &str) -> Result<Vec<DirEntry>, ReaderErr
     );
     let mut tasks: JoinSet<Result<(), _>> = JoinSet::new();
 
+    let threads_count = 16; // Seems ideal based on testing with different numbers
+
+    let semaphore = Arc::new(Semaphore::new(threads_count));
+
     let dirs_clone = Arc::clone(&dir_to_process);
     let dirs_clone_two = Arc::clone(&dir_to_process);
     let files_clone = Arc::clone(&files_list);
@@ -52,9 +57,19 @@ pub async fn get_files_list(output_dir: &str) -> Result<Vec<DirEntry>, ReaderErr
  
         if let Some(output_dir) = output_dir {
 
+            let semaphore = Arc::clone(&semaphore);
+            let permit = match semaphore.clone().acquire_owned().await {
+                Ok(permit) => permit,
+                Err(err) => {
+                    eprintln!("Failed to acquire semaphore permit: {}", err);
+                    std::process::exit(1);
+                }
+            };
+
             println!("Processing Directory: {:?}", output_dir.file_name());
 
             tasks.spawn_blocking(move || -> io::Result<()> {
+                let _permit = permit;
                 for entry in fs::read_dir(output_dir)? {
                     let entry = entry?;
                     let file_metadata = entry.metadata()?;

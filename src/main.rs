@@ -6,7 +6,8 @@ mod reader_tokio;
 mod reader;
 mod uploader;
 
-// use reader_tokio as reader;
+// use reader as file_reader;
+use reader_tokio as file_reader;
 
 
 #[tokio::main]
@@ -17,7 +18,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 
     // GET LIST OF FILES TO BACKUP
-    let files_list = match reader::get_files_list(output_dir).await {
+    let files_list = match file_reader::get_files_list(output_dir).await {
         Ok(files) => files,
         Err(e) => {
             eprintln!("Error Reading Files list {}", e.to_string());
