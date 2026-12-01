@@ -2,14 +2,14 @@ use std::time::Instant;
 
 mod config;
 mod metrics;
-mod reader_fs_tokio;
-mod reader_mpsc;
-mod reader;
+mod scanner_fs_tokio;
+mod scanner_mpsc;
+mod scanner;
 mod uploader;
 
-// use reader as file_reader;
-// use reader_fs_tokio as file_reader;
-use reader_mpsc as file_reader;
+// use scanner as file_scanner;
+// use scanner_fs_tokio as file_scanner;
+use scanner_mpsc as file_scanner;
 
 
 #[tokio::main]
@@ -20,7 +20,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 
     // GET LIST OF FILES TO BACKUP
-    let files_list = match file_reader::get_files_list(output_dir).await {
+    let files_list = match file_scanner::get_files_list(output_dir).await {
         Ok(files) => files,
         Err(e) => {
             eprintln!("Error Reading Files list {}", e.to_string());
