@@ -3,7 +3,6 @@ pub struct Config {
     // Runtime tunables
     pub data_read_size_mb: u64,
     pub reader_threads: usize,
-    pub number_of_files: usize,
     pub number_of_sas_urls: usize,
     pub number_of_clients: usize,
     pub bounded_channel_limit: usize,
@@ -18,8 +17,7 @@ impl Config {
         Self {
             // Tunables
             data_read_size_mb: 16,
-            reader_threads: 128,
-            number_of_files: 100,
+            reader_threads: 64,
             number_of_sas_urls: 5,
             number_of_clients: 4,
             bounded_channel_limit: 1024,
