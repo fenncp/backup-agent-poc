@@ -1,40 +1,50 @@
-use std::time::Instant;
+use std::{sync::Arc, time::Instant};
+
+// Experiments
+#[path = "experiments/scanner_fs_tokio.rs"]
+mod scanner_fs_tokio;
+#[path = "experiments/scanner_simple.rs"]
+mod scanner_simple;
 
 mod config;
 mod metrics;
-mod scanner_fs_tokio;
-mod scanner_mpsc;
 mod scanner;
 mod uploader;
+mod reader;
 
-// use scanner as file_scanner;
+// use scanner_simple as file_scanner;
 // use scanner_fs_tokio as file_scanner;
-use scanner_mpsc as file_scanner;
+use scanner as file_scanner;
+use reader as file_reader;
 
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let start = Instant::now();
 
-    let output_dir = "../../test-data";
-
-
-    // GET LIST OF FILES TO BACKUP
-    let files_list = match file_scanner::get_files_list(output_dir).await {
+    let config = Arc::new(config::Config::new());
+    
+    // SCANNING FILES
+    let files_list = match file_scanner::get_files_list(Arc::clone(&config)).await {
         Ok(files) => files,
         Err(e) => {
-            eprintln!("Error Reading Files list {}", e.to_string());
+            eprintln!("Error Scanning Files list {}", e.to_string());
             std::process::exit(1);
         }
     };
 
     println!("Files Found: {:?}", files_list.len());
 
-    // CHUNKING
 
-    // STORE METADATA AND BACKUP STATUS OF EACH FILE
+    // READING AND CHUNKING
 
-    // UPLOAD FILES BY CHUNK TO SAS URL
+    match file_reader::read_and_upload(files_list, config).await {
+        Ok(files) => files,
+        Err(e) => {
+            eprintln!("Error Reading Files list {}", e.to_string());
+            std::process::exit(1);
+        }
+    };
 
 
     println!("Total Time taken: {:?}", start.elapsed());

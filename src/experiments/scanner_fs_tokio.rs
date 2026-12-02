@@ -1,16 +1,16 @@
 
 use std::{
-    collections::VecDeque,
-    fs::{self, DirEntry},
-    io,
-    path::PathBuf,
+    collections::VecDeque, io, path::PathBuf, sync::Arc,
 };
 
 use thiserror::Error;
 use tokio::{
+    fs::{self, DirEntry},
     sync::mpsc::{self, Sender},
     task::{JoinError, JoinSet},
 };
+
+use crate::config::Config;
 
 #[derive(Debug, Error)]
 pub enum ReaderError {
@@ -23,44 +23,34 @@ pub enum ReaderError {
 
 pub async fn get_files_list(
     output_dir: &str,
+    config: Arc<Config>,
 ) -> Result<Vec<DirEntry>, ReaderError> {
-    const MAX_CONCURRENT_TASKS: usize = 16;
 
     let mut files_list = Vec::new();
     let mut pending_dirs = VecDeque::new();
 
-    let mut tasks: JoinSet<io::Result<Vec<DirEntry>>> = JoinSet::new();
+    let mut tasks: JoinSet<Result<Vec<DirEntry>, ReaderError>> =
+        JoinSet::new();
 
     let (tx, mut rx) = mpsc::channel::<PathBuf>(1024);
 
     // Spawn root directory
-    let root = PathBuf::from(output_dir);
-    let tx_root = tx.clone();
-
-    tasks.spawn_blocking(move || {
-        scan_directory(root, tx_root)
-    });
+    tasks.spawn(scan_directory(
+        PathBuf::from(output_dir),
+        tx.clone(),
+    ));
 
     loop {
         // Schedule pending directories
-        while tasks.len() < MAX_CONCURRENT_TASKS {
+        while tasks.len() < config.reader_threads {
             let Some(directory) = pending_dirs.pop_front() else {
                 break;
             };
 
-            let tx = tx.clone();
-
-            tasks.spawn_blocking(move || {
-                scan_directory(directory, tx)
-            });
+            tasks.spawn(scan_directory(directory, tx.clone()));
         }
 
-        // Collect available directory messages
-        while let Ok(directory) = rx.try_recv() {
-            pending_dirs.push_back(directory);
-        }
-
-        if tasks.is_empty() && pending_dirs.is_empty() {
+        if tasks.is_empty() {
             break;
         }
 
@@ -71,32 +61,34 @@ pub async fn get_files_list(
             }
 
             // Scanning task completed
-            Some(result) = tasks.join_next(), if !tasks.is_empty() => {
+            Some(result) = tasks.join_next() => {
                 let discovered_files = result??;
                 files_list.extend(discovered_files);
             }
         }
     }
 
+    drop(tx);
+
     Ok(files_list)
 }
 
-// Synchronous function
-fn scan_directory(
+async fn scan_directory(
     directory: PathBuf,
     tx: Sender<PathBuf>,
-) -> io::Result<Vec<DirEntry>> {
+) -> Result<Vec<DirEntry>, ReaderError> {
     println!("Scanning Directory: {}", directory.display());
 
     let mut local_files = Vec::new();
 
-    for entry in fs::read_dir(directory)? {
-        let entry = entry?;
-        let file_type = entry.file_type()?;
+    let mut entries = fs::read_dir(directory).await?;
+
+    while let Some(entry) = entries.next_entry().await? {
+        let file_type = entry.file_type().await?;
 
         if file_type.is_dir() {
-            // Blocking send from spawn_blocking thread
-            tx.blocking_send(entry.path())
+            tx.send(entry.path())
+                .await
                 .map_err(|_| io::Error::other("Channel closed"))?;
 
         } else if file_type.is_file() {
