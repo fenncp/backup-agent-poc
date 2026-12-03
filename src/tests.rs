@@ -287,11 +287,16 @@ bench_matrix! {
         t100mb_32mb  => "../../test-data/100MB/32MB",   // 4 files
         t100mb_all   => "../../test-data/100MB",        // 32169 files, ~600 MB
         // test-data/512MB
+        t512mb_1kb   => "../../test-data/512MB/1KB",    // 524288 files
+        t512mb_4kb   => "../../test-data/512MB/4KB",    // 131072 files
+        t512mb_16kb  => "../../test-data/512MB/16KB",    // 32768 files
+        t512mb_64kb  => "../../test-data/512MB/64KB",    // 8192 files
+        t512mb_256kb => "../../test-data/512MB/256KB",    // 2048 files
         t512mb_1mb   => "../../test-data/512MB/1MB",    // 512 files
         t512mb_8mb   => "../../test-data/512MB/8MB",    // 64 files
         t512mb_32mb  => "../../test-data/512MB/32MB",   // 16 files
         t512mb_64mb  => "../../test-data/512MB/64MB",   // 8 files
-        t512mb_all   => "../../test-data/512MB",        // 600 files, 2 GB
+        t512mb_all   => "../../test-data/512MB",        // 65k files, 2 GB
         // test-data/1GB
         t1gb_32mb    => "../../test-data/1GB/32MB",     // 32 files
         t1gb_64mb    => "../../test-data/1GB/64MB",     // 16 files
