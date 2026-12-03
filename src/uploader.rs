@@ -42,7 +42,7 @@ impl Uploader {
             .send()
             .await?
             .error_for_status()?;
-        println!("Chunk uploaded in {:?} seconds", start.elapsed());
+        println!("Chunk uploaded in {:?}", start.elapsed());
         Ok(())
     }
 }

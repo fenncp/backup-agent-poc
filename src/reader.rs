@@ -98,14 +98,13 @@ async fn read_file_and_upload(path: PathBuf, config: &Config, uploader: Arc<Uplo
         let sas_urls: Vec<&'static str> = config
             .sas_url_pool
             .iter()
-            .take(number_of_urls)
             .copied()
             .collect();
 
         println!("Uploading file to index: {}", current_url_index);
 
         let uploader_clone = Arc::clone(&uploader);
-        upload_file(buffer.clone(), sas_urls.get(current_url_index).unwrap(), uploader_clone).await?;
+        upload_file(buffer[..bytes_read].to_vec(), sas_urls.get(current_url_index).unwrap(), uploader_clone).await?;
 
         current_url_index = (current_url_index + 1) % number_of_urls;
     }
