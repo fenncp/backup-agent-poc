@@ -82,9 +82,14 @@ async fn read_file_and_upload(path: PathBuf, config: &Config, uploader: Arc<Uplo
     let mut reader = BufReader::new(file);
 
     let mut buffer = vec![0u8; read_chunk_size];
+    
+    let sas_urls: Vec<&'static str> = config
+        .sas_url_pool
+        .iter()
+        .copied()
+        .collect();
 
-    let number_of_urls = config.number_of_sas_urls;
-    let mut current_url_index = 0;
+    let current_url_index = rand::random_range(0..sas_urls.len());
 
     loop {
         let bytes_read = reader.read(&mut buffer)?;
@@ -95,18 +100,10 @@ async fn read_file_and_upload(path: PathBuf, config: &Config, uploader: Arc<Uplo
 
         println!("Read {} bytes from {:?}", bytes_read, path.file_name());
 
-        let sas_urls: Vec<&'static str> = config
-            .sas_url_pool
-            .iter()
-            .copied()
-            .collect();
-
         println!("Uploading file to index: {}", current_url_index);
 
         let uploader_clone = Arc::clone(&uploader);
         upload_file(buffer[..bytes_read].to_vec(), sas_urls.get(current_url_index).unwrap(), uploader_clone).await?;
-
-        current_url_index = (current_url_index + 1) % number_of_urls;
     }
 
     Ok(())
