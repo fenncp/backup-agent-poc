@@ -44,7 +44,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     match file_reader::read_and_upload(files_list, config).await {
         Ok(files) => files,
         Err(e) => {
-            eprintln!("Error Reading Files list {}", e.to_string());
+            eprintln!("Error Reading/Uploading Files list {}", e.to_string());
             std::process::exit(1);
         }
     };

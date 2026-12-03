@@ -14,7 +14,7 @@ use std::{
     time::Duration,
 };
 
-use crate::{config::Config, uploader::{UploaderError, upload_chunks}};
+use crate::{config::Config, uploader::{Uploader, UploaderError}};
 use thiserror::Error;
 use tokio::{sync::Semaphore, task::{JoinError, JoinSet}, time::sleep};
 
@@ -36,6 +36,8 @@ pub async fn read_and_upload(
 ) -> Result<(), ReaderError> {
     let mut tasks: JoinSet<Result<(), ReaderError>> = JoinSet::new();
 
+    let uploader = Arc::new(Uploader::new()?);
+
     let semaphore = Arc::new(Semaphore::new(config.reader_threads));
 
     for entry in files_list {
@@ -55,9 +57,10 @@ pub async fn read_and_upload(
         let config_clone = config.clone();
         let path = entry.path();
 
+        let uploader_clone = Arc::clone(&uploader);
         tasks.spawn(async move {
             let _permit = permit;
-            read_file(path, &config_clone).await
+            read_file_and_upload(path, &config_clone, uploader_clone).await
         });
     }
 
@@ -69,9 +72,9 @@ pub async fn read_and_upload(
     Ok(())
 }
 
-async fn read_file(path: PathBuf, config: &Config) -> Result<(), ReaderError> {
+async fn read_file_and_upload(path: PathBuf, config: &Config, uploader: Arc<Uploader>) -> Result<(), ReaderError> {
     // Store metadata simulation
-    sleep(Duration::new(2, 0)).await;
+    // sleep(Duration::new(2, 0)).await;
 
     let read_chunk_size = (config.data_read_size_mb * 1024 * 1024) as usize;
 
@@ -100,7 +103,9 @@ async fn read_file(path: PathBuf, config: &Config) -> Result<(), ReaderError> {
             .collect();
 
         println!("Uploading file to index: {}", current_url_index);
-        upload_file(bytes_read, sas_urls.get(current_url_index).unwrap()).await?;
+
+        let uploader_clone = Arc::clone(&uploader);
+        upload_file(buffer.clone(), sas_urls.get(current_url_index).unwrap(), uploader_clone).await?;
 
         current_url_index = (current_url_index + 1) % number_of_urls;
     }
@@ -108,10 +113,10 @@ async fn read_file(path: PathBuf, config: &Config) -> Result<(), ReaderError> {
     Ok(())
 }
 
-async fn upload_file(bytes_read: usize, url: &'static str) -> Result<(), ReaderError> {
+async fn upload_file(data: Vec<u8>, url: &'static str, uploader: Arc<Uploader>) -> Result<(), ReaderError> {
     println!("Uploading bytes to {url}");
 
-    upload_chunks(bytes_read, url).await?;
+    uploader.upload_chunks(url, data).await?;
 
     Ok(())
 }
