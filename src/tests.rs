@@ -1,18 +1,20 @@
 //! Benchmark matrix: case (read size x threads) x scenario (a test-data collection).
 //!
-//! Every test is named `tests::<case>::<scenario>`, e.g. `tests::case_04::mixed_2kb`. These tests
+//! Every test is named `tests::<case>::<scenario>`, e.g. `tests::case_04::t1gb_64mb`. These tests
 //! are `#[ignore]`d, so always pass `--ignored`. Use `--test-threads=1` so they run one at a time
 //! in a fixed order. Filters are substring matches; you can give several, plus any number of `--skip`.
 //!
-//!   cargo test --release -- --ignored --test-threads=1                        # everything
-//!   cargo test --release -- --ignored --test-threads=1 case_04                # one case, every scenario
-//!   cargo test --release -- --ignored --test-threads=1 case_01 case_04        # several cases
-//!   cargo test --release -- --ignored --test-threads=1 flat_10mb              # one scenario, every case
-//!   cargo test --release -- --ignored --test-threads=1 flat_ --skip flat_10gb # flat_* except 10GB
-//!   cargo test --release -- --ignored --test-threads=1 --skip case_10 --skip mixed_all
-//!   cargo test --release -- --ignored --exact tests::case_04::flat_10mb       # exactly one cell
-//!   cargo test --release -- --ignored --list                                  # see what a filter selects
-//!   BENCH_ITERATIONS=3 cargo test --release -- --ignored --test-threads=1 case_04::flat_10mb
+//!   cargo test --release -- --ignored --test-threads=1                   # everything
+//!   cargo test --release -- --ignored --test-threads=1 case_04           # one case, every scenario
+//!   cargo test --release -- --ignored --test-threads=1 case_01 case_04   # several cases
+//!   cargo test --release -- --ignored --test-threads=1 t1gb_             # everything in test-data/1GB
+//!   cargo test --release -- --ignored --test-threads=1 _all              # each whole parent folder
+//!   cargo test --release -- --ignored --test-threads=1 _64mb             # 64MB files, every folder
+//!   cargo test --release -- --ignored --test-threads=1 t1gb_64mb         # one scenario, every case
+//!   cargo test --release -- --ignored --test-threads=1 case_04::t1gb_64mb
+//!   cargo test --release -- --ignored --test-threads=1 --skip case_10 --skip t5gb_
+//!   cargo test --release -- --ignored --list t1gb_                       # see what a filter selects
+//!   BENCH_ITERATIONS=3 cargo test --release -- --ignored --test-threads=1 case_04::t1gb_64mb
 //!
 //! Cases and scenarios are both defined in the `bench_matrix!` call at the bottom of this file.
 //!
@@ -20,8 +22,8 @@
 //! doesn't match the current schema, the old file is renamed aside rather than mixed with new rows.
 //!
 //! Page cache: iteration 1 of a cell may hit a cold-ish cache, and later iterations (and later
-//! cases reading the same scenario) are likely warm. Datasets bigger than RAM (flat_10gb = 160 GB)
-//! can't be fully cached. Compare medians per cell, and don't treat iteration 1 as a verified
+//! cases reading the same scenario) are likely warm. All current datasets (20 GB max) fit in
+//! RAM (48 GB), so later runs will mostly read from cache. Compare medians per cell, and don't treat iteration 1 as a verified
 //! cold-cache run.
 
 use std::{
@@ -271,37 +273,38 @@ bench_matrix! {
         case_11 => (read_mb: 8,  threads: 32),
         case_12 => (read_mb: 4,  threads: 32),
     },
-    // Paths are relative to the crate root (where cargo runs tests). Names must not be
-    // substrings of each other, so a filter selects exactly one scenario.
+    // Paths are relative to the crate root (where cargo runs tests).
+    // Naming: t<folder total>_<file size>, plus t<folder total>_all for the whole parent folder.
+    // So `t1gb_` selects everything under test-data/1GB, and `_64mb` selects 64MB files in every
+    // folder. No name may be a substring of another, so an exact name selects exactly one scenario.
     scenarios: {
-        // Flat directories with files of a single size
-        flat_4kb     => "../../test-data/4KB",          // 500,000 files, 3.5 GB
-        flat_10mb    => "../../test-data/10MB",         // 1,000 files, 9.8 GB
-        flat_1gb     => "../../test-data/1GB",          // 16 files, 16 GB
-        flat_10gb    => "../../test-data/10GB",         // 16 files, 160 GB
-        // test-data/Mixed subfolders (each one a single file size)
-        mixed_1kb    => "../../test-data/Mixed/1KB",    // 1,000,000 files, 3.8 GB
-        mixed_2kb    => "../../test-data/Mixed/2KB",    // 15,000 files, 59 MB
-        mixed_3kb    => "../../test-data/Mixed/3KB",    // 15 files
-        mixed_4kb    => "../../test-data/Mixed/4KB",    // 1,500,000 files, 11 GB
-        mixed_5kb    => "../../test-data/Mixed/5KB",    // 15 files
-        mixed_6kb    => "../../test-data/Mixed/6KB",    // 15 files
-        mixed_7kb    => "../../test-data/Mixed/7KB",    // 15 files
-        mixed_8kb    => "../../test-data/Mixed/8KB",    // 15 files
-        mixed_9kb    => "../../test-data/Mixed/9KB",    // 15 files
-        mixed_10kb   => "../../test-data/Mixed/10KB",   // 15 files
-        mixed_11kb   => "../../test-data/Mixed/11KB",   // 15 files
-        mixed_12kb   => "../../test-data/Mixed/12KB",   // 15 files
-        mixed_13kb   => "../../test-data/Mixed/13KB",   // 15 files
-        mixed_32kb   => "../../test-data/Mixed/32KB",   // 15 files
-        mixed_512kb  => "../../test-data/Mixed/512KB",  // 12,345 files, 6.1 GB
-        mixed_8mb    => "../../test-data/Mixed/8MB",    // 5,000 files, 39 GB
-        mixed_24mb   => "../../test-data/Mixed/24MB",   // 5,000 files, 117 GB
-        mixed_32mb   => "../../test-data/Mixed/32MB",   // 500 files, 16 GB
-        mixed_64mb   => "../../test-data/Mixed/64MB",   // 100 files, 6.3 GB
-        // The whole Mixed tree in one run (all sizes, nested directories)
-        mixed_all    => "../../test-data/Mixed",        // ~2,538,000 files, 199 GB
-        // Mixed/15GB is left out: it's empty.
+        // test-data/100MB
+        t100mb_4kb   => "../../test-data/100MB/4KB",    // 25601 files
+        t100mb_16kb   => "../../test-data/100MB/16KB",  // 6401 files
+        t100mb_1mb   => "../../test-data/100MB/1MB",    // 100 files
+        t100mb_2mb   => "../../test-data/100MB/2MB",    // 50 files
+        t100mb_8mb   => "../../test-data/100MB/8MB",    // 13 files
+        t100mb_32mb  => "../../test-data/100MB/32MB",   // 4 files
+        t100mb_all   => "../../test-data/100MB",        // 32169 files, ~600 MB
+        // test-data/512MB
+        t512mb_1mb   => "../../test-data/512MB/1MB",    // 512 files
+        t512mb_8mb   => "../../test-data/512MB/8MB",    // 64 files
+        t512mb_32mb  => "../../test-data/512MB/32MB",   // 16 files
+        t512mb_64mb  => "../../test-data/512MB/64MB",   // 8 files
+        t512mb_all   => "../../test-data/512MB",        // 600 files, 2 GB
+        // test-data/1GB
+        t1gb_32mb    => "../../test-data/1GB/32MB",     // 32 files
+        t1gb_64mb    => "../../test-data/1GB/64MB",     // 16 files
+        t1gb_128mb   => "../../test-data/1GB/128MB",    // 8 files
+        t1gb_256mb   => "../../test-data/1GB/256MB",    // 4 files
+        t1gb_all     => "../../test-data/1GB",          // 60 files, 4 GB
+        // test-data/5GB
+        t5gb_128mb   => "../../test-data/5GB/128MB",    // 40 files
+        t5gb_256mb   => "../../test-data/5GB/256MB",    // 20 files
+        t5gb_512mb   => "../../test-data/5GB/512MB",    // 10 files
+        t5gb_1gb     => "../../test-data/5GB/1GB",      // 5 files
+        t5gb_all     => "../../test-data/5GB",          // 75 files, 20 GB
+        // test-data/10GB is left out: it's empty.
     },
 }
 

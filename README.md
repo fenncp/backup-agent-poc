@@ -33,27 +33,29 @@ The benchmarks are tests in `src/tests.rs`. Each test runs one **case** (a read 
 
 Benchmarks are marked as ignored, so a plain `cargo test` skips them. Always use `--release` and `--ignored`. Use `--test-threads=1` so they run one at a time in a fixed order.
 
-Filters match any part of the test name. You can give several filters and any number of `--skip` options.
+Filters match any part of the test name. You can give several filters and any number of `--skip` options. Several filters select tests matching *any* of them. To require both a case and a scenario, write them as one filter, e.g. `case_01::t1gb_`.
 
 ```bash
 B="cargo test --release -- --ignored --test-threads=1"
 
-$B                                    # everything (288 tests: takes days)
+$B                                    # everything (240 tests)
 $B case_04                            # one case, every scenario
 $B case_01 case_04                    # several cases
-$B flat_10mb                          # one scenario, every case
-$B mixed_1kb                          # all 12 mixed_1kb tests
-$B case_04::flat_10mb                 # one case on one scenario
-$B flat_ --skip flat_10gb             # all flat_* scenarios except 10GB
-$B --skip case_10 --skip mixed_all    # everything except some
-cargo test --release -- --ignored --exact tests::case_04::flat_10mb   # exactly one test
-cargo test --release -- --ignored --list case_04 --skip mixed         # preview what a filter selects
+$B t1gb_                              # everything in test-data/1GB (subfolders + whole folder)
+$B t1gb_all                           # only the whole test-data/1GB folder, every case
+$B _all                               # every whole parent folder
+$B _64mb                              # 64MB files in every parent folder
+$B t1gb_64mb                          # one scenario, every case
+$B case_04::t1gb_                     # one case, everything in test-data/1GB
+$B case_04::t1gb_64mb                 # one case on one scenario
+$B --skip case_10 --skip t5gb_        # everything except some
+cargo test --release -- --ignored --list t1gb_                         # preview what a filter selects
 ```
 
 To repeat each selected test N times (one CSV row per run), set `BENCH_ITERATIONS=N`:
 
 ```bash
-BENCH_ITERATIONS=3 cargo test --release -- --ignored --test-threads=1 case_04::flat_10mb
+BENCH_ITERATIONS=3 cargo test --release -- --ignored --test-threads=1 case_04::t1gb_64mb
 ```
 
 To see a `[BENCH]` summary line for every run, add `--nocapture`. Otherwise the test runner only shows output for failed tests.
@@ -77,27 +79,18 @@ To see a `[BENCH]` summary line for every run, add `--nocapture`. Otherwise the 
 
 ### Scenarios
 
-The test data is expected at `../../test-data`, two levels above this repo.
+The test data is expected at `../../test-data`, two levels above this repo. It has one parent folder per total size, with one subfolder per file size inside it.
 
-| Scenario | Folder | Files | Size |
-|---|---|---|---|
-| flat_4kb | `4KB` | 500,000 | 3.5 GB |
-| flat_10mb | `10MB` | 1,000 | 9.8 GB |
-| flat_1gb | `1GB` | 16 | 16 GB |
-| flat_10gb | `10GB` | 16 | 160 GB |
-| mixed_1kb | `Mixed/1KB` | 1,000,000 | 3.8 GB |
-| mixed_2kb | `Mixed/2KB` | 15,000 | 59 MB |
-| mixed_3kb … mixed_13kb | `Mixed/3KB` … `Mixed/13KB` | 15 each | < 1 MB each |
-| mixed_32kb | `Mixed/32KB` | 15 | 520 KB |
-| mixed_4kb | `Mixed/4KB` | 1,500,000 | 11 GB |
-| mixed_512kb | `Mixed/512KB` | 12,345 | 6.1 GB |
-| mixed_8mb | `Mixed/8MB` | 5,000 | 39 GB |
-| mixed_24mb | `Mixed/24MB` | 5,000 | 117 GB |
-| mixed_32mb | `Mixed/32MB` | 500 | 16 GB |
-| mixed_64mb | `Mixed/64MB` | 100 | 6.3 GB |
-| mixed_all | `Mixed` (whole tree) | ~2,538,000 | 199 GB |
+Scenario names are `t<parent folder>_<file size>`. Each parent folder also gets a `t<parent folder>_all` scenario that runs all of its subfolders in one go.
 
-`Mixed/15GB` is left out because it's empty. `flat_4kb`, `mixed_1kb`, `mixed_4kb` and `mixed_all` have hundreds of thousands to millions of files and take much longer than the rest. Skip them unless you need them.
+| Parent folder | Scenarios (files) | Whole folder |
+|---|---|---|
+| `100MB` | `t100mb_1mb` (100), `t100mb_2mb` (50), `t100mb_8mb` (13), `t100mb_32mb` (4) | `t100mb_all`: 167 files, 433 MB |
+| `512MB` | `t512mb_1mb` (512), `t512mb_8mb` (64), `t512mb_32mb` (16), `t512mb_64mb` (8) | `t512mb_all`: 600 files, 2 GB |
+| `1GB` | `t1gb_32mb` (32), `t1gb_64mb` (16), `t1gb_128mb` (8), `t1gb_256mb` (4) | `t1gb_all`: 60 files, 4 GB |
+| `5GB` | `t5gb_128mb` (40), `t5gb_256mb` (20), `t5gb_512mb` (10), `t5gb_1gb` (5) | `t5gb_all`: 75 files, 20 GB |
+
+`10GB` is left out because it's empty.
 
 To add or change a case or scenario, edit the `bench_matrix!` block at the bottom of `src/tests.rs`. Scenario names must not be contained in one another, so that a filter selects exactly one scenario.
 
@@ -122,5 +115,5 @@ If the CSV columns change in a future version, the existing file is renamed to `
 
 ### Interpreting results
 
-- **File cache:** the OS keeps recently read files in memory. Later runs and later cases on the same scenario will probably read from memory, not disk. Only datasets larger than RAM (such as `flat_10gb`) can't be fully cached. Run several iterations and compare medians. On macOS, `sudo purge` between runs clears the cache.
-- **Thread count with few files:** concurrency is per file. When a scenario has fewer files than the thread count (`flat_1gb`, `flat_10gb`, `mixed_64mb` at 128+ threads), adding more threads makes no difference.
+- **File cache:** the OS keeps recently read files in memory. Later runs and later cases on the same scenario will probably read from memory, not disk. Every current dataset (20 GB at most) fits in this machine's 48 GB of RAM. Run several iterations and compare medians. On macOS, `sudo purge` between runs clears the cache.
+- **Thread count with few files:** concurrency is per file. When a scenario has fewer files than the thread count (at 128 threads, every scenario except `t512mb_1mb`, `t512mb_all` and `t100mb_all`), adding more threads makes no difference.
