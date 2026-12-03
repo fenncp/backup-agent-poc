@@ -7,8 +7,26 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum UploaderError {
-    #[error("Client Error: {0}")]
-    ClientError(#[from] reqwest::Error),
+    #[error("Client Error: {}", describe(.0))]
+    ClientError(#[source] reqwest::Error),
+}
+
+// Drop the SAS URL (it contains the signature) before storing the error.
+impl From<reqwest::Error> for UploaderError {
+    fn from(e: reqwest::Error) -> Self {
+        Self::ClientError(e.without_url())
+    }
+}
+
+// Append the real cause (e.g. "connection reset by peer"), which reqwest's message hides.
+fn describe(e: &reqwest::Error) -> String {
+    let mut msg = e.to_string();
+    let mut source = std::error::Error::source(e);
+    while let Some(cause) = source {
+        msg += &format!(" | caused by: {cause}");
+        source = cause.source();
+    }
+    msg
 }
 
 
