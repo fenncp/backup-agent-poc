@@ -1,18 +1,26 @@
-//! Benchmark matrix: read size x thread count x data scenario.
+//! Benchmark matrix: case (read size x threads) x scenario (a test-data collection).
 //!
-//! These tests are `#[ignore]`d so a plain `cargo test` doesn't start hours of benchmarks.
-//! Run them in release mode with one test thread, so they run in a fixed (alphabetical) order:
+//! Every test is named `tests::<case>::<scenario>`, e.g. `tests::case_04::mixed_2kb`. These tests
+//! are `#[ignore]`d, so always pass `--ignored`. Use `--test-threads=1` so they run one at a time
+//! in a fixed order. Filters are substring matches; you can give several, plus any number of `--skip`.
 //!
-//!   cargo test --release -- --ignored --test-threads=1                   # all 12 cases x 4 scenarios
-//!   cargo test --release case_04 -- --ignored --test-threads=1           # one case, all scenarios
-//!   cargo test --release s2_10mb -- --ignored --test-threads=1           # one scenario, all cases
-//!   BENCH_ITERATIONS=3 cargo test --release case_04::s2_10mb -- --ignored  # one cell, 3 runs
+//!   cargo test --release -- --ignored --test-threads=1                        # everything
+//!   cargo test --release -- --ignored --test-threads=1 case_04                # one case, every scenario
+//!   cargo test --release -- --ignored --test-threads=1 case_01 case_04        # several cases
+//!   cargo test --release -- --ignored --test-threads=1 flat_10mb              # one scenario, every case
+//!   cargo test --release -- --ignored --test-threads=1 flat_ --skip flat_10gb # flat_* except 10GB
+//!   cargo test --release -- --ignored --test-threads=1 --skip case_10 --skip mixed_all
+//!   cargo test --release -- --ignored --exact tests::case_04::flat_10mb       # exactly one cell
+//!   cargo test --release -- --ignored --list                                  # see what a filter selects
+//!   BENCH_ITERATIONS=3 cargo test --release -- --ignored --test-threads=1 case_04::flat_10mb
+//!
+//! Cases and scenarios are both defined in the `bench_matrix!` call at the bottom of this file.
 //!
 //! Each run appends a row to `data/bench_results.csv` (status=error rows too). If the file's header
 //! doesn't match the current schema, the old file is renamed aside rather than mixed with new rows.
 //!
 //! Page cache: iteration 1 of a cell may hit a cold-ish cache, and later iterations (and later
-//! cases reading the same scenario) are likely warm. Datasets bigger than RAM (10GB x 16 = 160 GB)
+//! cases reading the same scenario) are likely warm. Datasets bigger than RAM (flat_10gb = 160 GB)
 //! can't be fully cached. Compare medians per cell, and don't treat iteration 1 as a verified
 //! cold-cache run.
 
@@ -33,16 +41,12 @@ scan_secs,read_upload_secs,total_secs,mb_per_sec,files_per_sec,error";
 /// Serializes benchmarks even if someone forgets `--test-threads=1`.
 static BENCH_LOCK: Mutex<()> = Mutex::new(());
 
+/// A test-data collection to benchmark against.
 #[derive(Clone, Copy)]
 pub struct Scenario {
     pub name: &'static str,
     pub directory: &'static str,
 }
-
-pub const S1_2KB: Scenario = Scenario { name: "2KB x 15k", directory: "../../test-data/Mixed/2KB" };
-pub const S2_10MB: Scenario = Scenario { name: "10MB x 1000", directory: "../../test-data/10MB" };
-pub const S3_1GB: Scenario = Scenario { name: "1GB x 16", directory: "../../test-data/1GB" };
-pub const S4_10GB: Scenario = Scenario { name: "10GB x 16", directory: "../../test-data/10GB" };
 
 #[derive(Default)]
 struct BenchResult {
@@ -224,54 +228,82 @@ fn csv_field(value: &str) -> String {
     }
 }
 
-/// Generates a module per case with one test per scenario.
+/// Generates `mod <case> { #[test] fn <scenario>() ... }` for every case x scenario pair.
+macro_rules! bench_matrix {
+    (
+        cases: { $($case:ident => (read_mb: $read:expr, threads: $threads:expr)),* $(,)? },
+        scenarios: $scenarios:tt $(,)?
+    ) => {
+        $( bench_case!($case, $read, $threads, $scenarios); )*
+    };
+}
+
 macro_rules! bench_case {
-    ($case:ident, read_mb = $read:expr, threads = $threads:expr) => {
+    ($case:ident, $read:expr, $threads:expr, { $($scenario:ident => $dir:expr),* $(,)? }) => {
         mod $case {
             use super::*;
-
-            #[test]
-            #[ignore = "benchmark"]
-            fn s1_2kb() {
-                run_bench(stringify!($case), $read, $threads, S1_2KB);
-            }
-
-            #[test]
-            #[ignore = "benchmark"]
-            fn s2_10mb() {
-                run_bench(stringify!($case), $read, $threads, S2_10MB);
-            }
-
-            #[test]
-            #[ignore = "benchmark"]
-            fn s3_1gb() {
-                run_bench(stringify!($case), $read, $threads, S3_1GB);
-            }
-
-            #[test]
-            #[ignore = "benchmark"]
-            fn s4_10gb() {
-                run_bench(stringify!($case), $read, $threads, S4_10GB);
-            }
+            $(
+                #[test]
+                #[ignore = "benchmark"]
+                fn $scenario() {
+                    let scenario = Scenario { name: stringify!($scenario), directory: $dir };
+                    run_bench(stringify!($case), $read, $threads, scenario);
+                }
+            )*
         }
     };
 }
 
-// Cases I-VI (from the original plan)
-bench_case!(case_01, read_mb = 16, threads = 128);
-bench_case!(case_02, read_mb = 8, threads = 128);
-bench_case!(case_03, read_mb = 4, threads = 128);
-bench_case!(case_04, read_mb = 16, threads = 64);
-bench_case!(case_05, read_mb = 8, threads = 64);
-bench_case!(case_06, read_mb = 4, threads = 64);
-
-// Cases VII-XII: extend the thread axis both ways
-bench_case!(case_07, read_mb = 16, threads = 256);
-bench_case!(case_08, read_mb = 8, threads = 256);
-bench_case!(case_09, read_mb = 4, threads = 256);
-bench_case!(case_10, read_mb = 16, threads = 32);
-bench_case!(case_11, read_mb = 8, threads = 32);
-bench_case!(case_12, read_mb = 4, threads = 32);
+bench_matrix! {
+    cases: {
+        // Cases I-VI (from the original plan)
+        case_01 => (read_mb: 16, threads: 128),
+        case_02 => (read_mb: 8,  threads: 128),
+        case_03 => (read_mb: 4,  threads: 128),
+        case_04 => (read_mb: 16, threads: 64),
+        case_05 => (read_mb: 8,  threads: 64),
+        case_06 => (read_mb: 4,  threads: 64),
+        // Cases VII-XII: extend the thread axis both ways
+        case_07 => (read_mb: 16, threads: 256),
+        case_08 => (read_mb: 8,  threads: 256),
+        case_09 => (read_mb: 4,  threads: 256),
+        case_10 => (read_mb: 16, threads: 32),
+        case_11 => (read_mb: 8,  threads: 32),
+        case_12 => (read_mb: 4,  threads: 32),
+    },
+    // Paths are relative to the crate root (where cargo runs tests). Names must not be
+    // substrings of each other, so a filter selects exactly one scenario.
+    scenarios: {
+        // Flat directories with files of a single size
+        flat_4kb     => "../../test-data/4KB",          // 500,000 files, 3.5 GB
+        flat_10mb    => "../../test-data/10MB",         // 1,000 files, 9.8 GB
+        flat_1gb     => "../../test-data/1GB",          // 16 files, 16 GB
+        flat_10gb    => "../../test-data/10GB",         // 16 files, 160 GB
+        // test-data/Mixed subfolders (each one a single file size)
+        mixed_1kb    => "../../test-data/Mixed/1KB",    // 1,000,000 files, 3.8 GB
+        mixed_2kb    => "../../test-data/Mixed/2KB",    // 15,000 files, 59 MB
+        mixed_3kb    => "../../test-data/Mixed/3KB",    // 15 files
+        mixed_4kb    => "../../test-data/Mixed/4KB",    // 1,500,000 files, 11 GB
+        mixed_5kb    => "../../test-data/Mixed/5KB",    // 15 files
+        mixed_6kb    => "../../test-data/Mixed/6KB",    // 15 files
+        mixed_7kb    => "../../test-data/Mixed/7KB",    // 15 files
+        mixed_8kb    => "../../test-data/Mixed/8KB",    // 15 files
+        mixed_9kb    => "../../test-data/Mixed/9KB",    // 15 files
+        mixed_10kb   => "../../test-data/Mixed/10KB",   // 15 files
+        mixed_11kb   => "../../test-data/Mixed/11KB",   // 15 files
+        mixed_12kb   => "../../test-data/Mixed/12KB",   // 15 files
+        mixed_13kb   => "../../test-data/Mixed/13KB",   // 15 files
+        mixed_32kb   => "../../test-data/Mixed/32KB",   // 15 files
+        mixed_512kb  => "../../test-data/Mixed/512KB",  // 12,345 files, 6.1 GB
+        mixed_8mb    => "../../test-data/Mixed/8MB",    // 5,000 files, 39 GB
+        mixed_24mb   => "../../test-data/Mixed/24MB",   // 5,000 files, 117 GB
+        mixed_32mb   => "../../test-data/Mixed/32MB",   // 500 files, 16 GB
+        mixed_64mb   => "../../test-data/Mixed/64MB",   // 100 files, 6.3 GB
+        // The whole Mixed tree in one run (all sizes, nested directories)
+        mixed_all    => "../../test-data/Mixed",        // ~2,538,000 files, 199 GB
+        // Mixed/15GB is left out: it's empty.
+    },
+}
 
 #[test]
 fn csv_field_escapes_special_characters() {
