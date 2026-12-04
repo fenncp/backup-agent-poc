@@ -7,16 +7,12 @@
 // Output: ()
 
 use std::{
-    fs::{DirEntry, File},
-    io::{self, BufReader, Read},
-    path::PathBuf,
-    sync::Arc,
-    time::Duration,
+    fs::{DirEntry}, io::{self, Read}, path::PathBuf, sync::Arc, time::Duration,
 };
 
 use crate::{config::Config, uploader::{Uploader, UploaderError}};
 use thiserror::Error;
-use tokio::{sync::Semaphore, task::{JoinError, JoinSet}, time::sleep};
+use tokio::{fs::File, io::{AsyncReadExt, BufReader}, sync::{Semaphore, mpsc::{self, Sender, error::SendError}}, task::{JoinError, JoinSet}, time::sleep};
 
 #[derive(Debug, Error)]
 pub enum ReaderError {
@@ -28,71 +24,124 @@ pub enum ReaderError {
 
     #[error("Uploader Error: {0}")]
     UploaderError(#[from] UploaderError),
+
+    #[error("Sender Error: {0}")]
+    SenderError(#[from] SendError<Vec<u8>>),
 }
 
 pub async fn read_and_upload(
     files_list: Vec<DirEntry>,
     config: Arc<Config>,
 ) -> Result<(), ReaderError> {
-    let mut tasks: JoinSet<Result<(), ReaderError>> = JoinSet::new();
+    let mut reader_tasks: JoinSet<Result<(), ReaderError>> = JoinSet::new();
+    let mut uploader_tasks: JoinSet<Result<(), UploaderError>> = JoinSet::new();
+    let (tx, mut rx) = mpsc::channel::<Vec<u8>>(config.bounded_channel_limit);
+    let tx_clone = tx.clone();
 
-    let uploader = Arc::new(Uploader::new()?);
+    let config_clone = config.clone();
 
-    let semaphore = Arc::new(Semaphore::new(config.reader_threads));
+    let uploader = Arc::new(Uploader::new(config.number_of_upload_clients)?);
 
-    for entry in files_list {
-        let metadata = entry.metadata()?;
+    let read_semaphore = Arc::new(Semaphore::new(config.reader_threads));
+    let upload_semaphore = Arc::new(Semaphore::new(config.number_of_upload_clients));
 
-        if metadata.is_dir() {
-            // Ideally this won't happen
-            continue;
+    reader_tasks.spawn(async move {
+        let mut read_file_tasks: JoinSet<Result<(), ReaderError>> = JoinSet::new();
+        for entry in files_list {
+            let metadata = entry.metadata()?;
+
+            if metadata.is_dir() {
+                // Ideally this won't happen
+                continue;
+            }
+
+            let permit = read_semaphore
+                .clone()
+                .acquire_owned()
+                .await
+                .expect("Semaphore closed");
+
+            let path = entry.path();
+            let tx_clone = tx_clone.clone();
+            let config_clone = config_clone.clone();
+
+            read_file_tasks.spawn(async move {
+                let _permit = permit;
+                read_file(path, &config_clone, tx_clone).await
+            });
+
+
+            while let Some(result) = read_file_tasks.join_next().await {
+                // Process completed task
+                result??;
+            }
+
         }
 
-        let permit = semaphore
-            .clone()
-            .acquire_owned()
-            .await
-            .expect("Semaphore closed");
+        Ok(())
+    });
 
-        let config_clone = config.clone();
-        let path = entry.path();
+    drop(tx);
 
-        let uploader_clone = Arc::clone(&uploader);
-        tasks.spawn(async move {
-            let _permit = permit;
-            read_file_and_upload(path, &config_clone, uploader_clone).await
-        });
-    }
+    loop {
+        if rx.is_empty() && reader_tasks.is_empty() && uploader_tasks.is_empty() {
+            break;
+        }
 
-    while let Some(result) = tasks.join_next().await {
-        // Process completed task
-        result??;
+        tokio::select! {
+            Some(chunk) = rx.recv() => {
+                println!("Received Chunk Of Length: {}", chunk.len());
+
+                let sas_urls: Vec<&'static str> = config
+                    .sas_url_pool
+                    .iter()
+                    .copied()
+                    .collect();
+
+                let current_url_index = rand::random_range(0..sas_urls.len());
+                let url = sas_urls.get(current_url_index).unwrap().to_string();
+                let uploader_clone = Arc::clone(&uploader);
+
+                let permit = upload_semaphore
+                    .clone()
+                    .acquire_owned()
+                    .await
+                    .expect("Semaphore closed");
+
+                uploader_tasks.spawn(async move {
+                    let _permit = permit;
+                    upload_file(chunk, &url, uploader_clone).await
+                });
+            }
+
+            Some(result) = reader_tasks.join_next() => {
+                // Process completed task
+                result??;
+            }
+
+            Some(result) = uploader_tasks.join_next() => {
+                // Process completed task
+                result??;
+            }
+        }
+            
     }
 
     Ok(())
 }
 
-async fn read_file_and_upload(path: PathBuf, config: &Config, uploader: Arc<Uploader>) -> Result<(), ReaderError> {
+async fn read_file(path: PathBuf, config: &Config, tx: Sender<Vec<u8>>) -> Result<(), ReaderError> {
     // Store metadata simulation
     // sleep(Duration::new(2, 0)).await;
 
     let read_chunk_size = (config.data_read_size_mb * 1024 * 1024) as usize;
-
-    let file = File::open(path.clone())?;
+    let file = File::open(path.clone()).await?;
     let mut reader = BufReader::new(file);
 
     let mut buffer = vec![0u8; read_chunk_size];
-    
-    let sas_urls: Vec<&'static str> = config
-        .sas_url_pool
-        .iter()
-        .copied()
-        .collect();
-
-    let current_url_index = rand::random_range(0..sas_urls.len());
 
     loop {
-        let bytes_read = reader.read(&mut buffer)?;
+        let bytes_read = reader.read(&mut buffer).await?;
 
         if bytes_read == 0 {
             break;
@@ -100,16 +149,13 @@ async fn read_file_and_upload(path: PathBuf, config: &Config, uploader: Arc<Uplo
 
         println!("Read {} bytes from {:?}", bytes_read, path.file_name());
 
-        println!("Uploading file to index: {}", current_url_index);
-
-        let uploader_clone = Arc::clone(&uploader);
-        upload_file(buffer[..bytes_read].to_vec(), sas_urls.get(current_url_index).unwrap(), uploader_clone).await?;
+        tx.send(buffer[..bytes_read].to_vec()).await?;
     }
 
     Ok(())
 }
 
-async fn upload_file(data: Vec<u8>, url: &'static str, uploader: Arc<Uploader>) -> Result<(), ReaderError> {
+async fn upload_file(data: Vec<u8>, url: &str, uploader: Arc<Uploader>) -> Result<(), UploaderError> {
     println!("Uploading bytes to {url}");
 
     uploader.upload_chunks(url, data).await?;
