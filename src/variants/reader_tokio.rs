@@ -98,10 +98,6 @@ async fn read_file_and_upload(path: PathBuf, config: &Config, uploader: Arc<Uplo
             break;
         }
 
-        println!("Read {} bytes from {:?}", bytes_read, path.file_name());
-
-        println!("Uploading file to index: {}", current_url_index);
-
         let uploader_clone = Arc::clone(&uploader);
         upload_file(buffer[..bytes_read].to_vec(), sas_urls.get(current_url_index).unwrap(), uploader_clone).await?;
     }

@@ -7,7 +7,7 @@
 // Output: ()
 
 use std::{
-    fs::{DirEntry}, io::{self, Read}, path::PathBuf, sync::Arc, time::Duration,
+    fs::{DirEntry}, io, path::PathBuf, sync::Arc,
 };
 
 use crate::{config::Config, uploader::{Uploader, UploaderError}};
@@ -90,7 +90,6 @@ pub async fn read_and_upload(
 
         tokio::select! {
             Some(chunk) = rx.recv() => {
-                println!("Received Chunk Of Length: {}", chunk.len());
 
                 let sas_urls: Vec<&'static str> = config
                     .sas_url_pool
@@ -131,14 +130,13 @@ pub async fn read_and_upload(
 }
 
 async fn read_file(path: PathBuf, config: &Config, tx: Sender<Vec<u8>>) -> Result<(), ReaderError> {
-    // Store metadata simulation
-    // sleep(Duration::new(2, 0)).await;
-
     let read_chunk_size = (config.data_read_size_mb * 1024 * 1024) as usize;
     let file = File::open(path.clone()).await?;
     let mut reader = BufReader::new(file);
 
     let mut buffer = vec![0u8; read_chunk_size];
+
+    println!("Reading file {:?}", path.file_name());
 
     loop {
         let bytes_read = reader.read(&mut buffer).await?;
@@ -147,8 +145,6 @@ async fn read_file(path: PathBuf, config: &Config, tx: Sender<Vec<u8>>) -> Resul
             break;
         }
 
-        println!("Read {} bytes from {:?}", bytes_read, path.file_name());
-
         tx.send(buffer[..bytes_read].to_vec()).await?;
     }
 
@@ -156,9 +152,6 @@ async fn read_file(path: PathBuf, config: &Config, tx: Sender<Vec<u8>>) -> Resul
 }
 
 async fn upload_file(data: Vec<u8>, url: &str, uploader: Arc<Uploader>) -> Result<(), UploaderError> {
-    println!("Uploading bytes to {url}");
-
     uploader.upload_chunks(url, data).await?;
-
     Ok(())
 }
