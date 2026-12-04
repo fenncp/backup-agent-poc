@@ -1,10 +1,12 @@
 use std::{sync::Arc, time::Instant};
 
 // Experiments
-#[path = "experiments/scanner_fs_tokio.rs"]
+#[path = "variants/scanner_fs_tokio.rs"]
 mod scanner_fs_tokio;
-#[path = "experiments/scanner_simple.rs"]
+#[path = "variants/scanner_simple.rs"]
 mod scanner_simple;
+#[path = "variants/reader_tokio.rs"]
+mod reader_tokio;
 
 mod config;
 mod metrics;
@@ -18,7 +20,9 @@ mod tests;
 // use scanner_simple as file_scanner;
 // use scanner_fs_tokio as file_scanner;
 use scanner as file_scanner;
+
 use reader as file_reader;
+// use reader_tokio as file_reader;
 
 
 #[tokio::main]
@@ -48,7 +52,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             std::process::exit(1);
         }
     };
-
 
     println!("Total Time taken: {:?}", start.elapsed());
 
