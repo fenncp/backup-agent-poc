@@ -1,20 +1,20 @@
-//! Benchmark matrix: case (read size x threads) x scenario (a test-data collection).
+//! Benchmark matrix: case (read size, threads, channel size, upload clients) x scenario (a test-data collection).
 //!
-//! Every test is named `tests::<case>::<scenario>`, e.g. `tests::case_04::t1gb_64mb`. These tests
+//! Every test is named `tests::<case>::<scenario>`, e.g. `tests::r4_t128_c1024_u128::t1gb_64mb`. These tests
 //! are `#[ignore]`d, so always pass `--ignored`. Use `--test-threads=1` so they run one at a time
 //! in a fixed order. Filters are substring matches; you can give several, plus any number of `--skip`.
 //!
 //!   cargo test --release -- --ignored --test-threads=1                   # everything
-//!   cargo test --release -- --ignored --test-threads=1 case_04           # one case, every scenario
-//!   cargo test --release -- --ignored --test-threads=1 case_01 case_04   # several cases
+//!   cargo test --release -- --ignored --test-threads=1 r4_t128_c1024_u128           # one case, every scenario
+//!   cargo test --release -- --ignored --test-threads=1 r4_ r8_   # several cases
 //!   cargo test --release -- --ignored --test-threads=1 t1gb_             # everything in test-data/1GB
 //!   cargo test --release -- --ignored --test-threads=1 _all              # each whole parent folder
 //!   cargo test --release -- --ignored --test-threads=1 _64mb             # 64MB files, every folder
 //!   cargo test --release -- --ignored --test-threads=1 t1gb_64mb         # one scenario, every case
-//!   cargo test --release -- --ignored --test-threads=1 case_04::t1gb_64mb
-//!   cargo test --release -- --ignored --test-threads=1 --skip case_10 --skip t5gb_
+//!   cargo test --release -- --ignored --test-threads=1 r4_t128_c1024_u128::t1gb_64mb
+//!   cargo test --release -- --ignored --test-threads=1 --skip _t32_ --skip t5gb_
 //!   cargo test --release -- --ignored --list t1gb_                       # see what a filter selects
-//!   BENCH_ITERATIONS=3 cargo test --release -- --ignored --test-threads=1 case_04::t1gb_64mb
+//!   BENCH_ITERATIONS=3 cargo test --release -- --ignored --test-threads=1 r4_t128_c1024_u128::t1gb_64mb
 //!
 //! Cases and scenarios are both defined in the `bench_matrix!` call at the bottom of this file.
 //!
@@ -34,10 +34,10 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use crate::{config::Config, reader, scanner};
+use crate::{config::Config, file_reader, scanner};
 
 const RESULTS_FILE: &str = "data/bench_results.csv";
-const CSV_HEADER: &str = "timestamp,case,read_size_mb,threads,scenario,iteration,status,files,total_bytes,\
+const CSV_HEADER: &str = "timestamp,case,read_size_mb,threads,channel_limit,upload_clients,scenario,iteration,status,files,total_bytes,\
 scan_secs,read_upload_secs,total_secs,mb_per_sec,files_per_sec,error";
 
 /// Serializes benchmarks even if someone forgets `--test-threads=1`.
@@ -86,13 +86,25 @@ fn iterations() -> usize {
         .unwrap_or(1)
 }
 
-fn run_bench(case: &str, read_size_mb: u64, threads: usize, scenario: Scenario) {
+/// One benchmark configuration (the tunables from `Config`).
+#[derive(Clone, Copy)]
+pub struct Case {
+    pub name: &'static str,
+    pub read_size_mb: u64,
+    pub threads: usize,
+    pub channel_limit: usize,
+    pub upload_clients: usize,
+}
+
+fn run_bench(case: Case, scenario: Scenario) {
     // Recover from poisoning so one failed benchmark doesn't fail all the later ones.
     let _guard = BENCH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
 
     let config = Arc::new(Config {
-        data_read_size_mb: read_size_mb,
-        reader_threads: threads,
+        data_read_size_mb: case.read_size_mb,
+        reader_threads: case.threads,
+        bounded_channel_limit: case.channel_limit,
+        number_of_upload_clients: case.upload_clients,
         directory: scenario.directory,
         ..Config::new()
     });
@@ -103,13 +115,13 @@ fn run_bench(case: &str, read_size_mb: u64, threads: usize, scenario: Scenario) 
     let mut failures = Vec::new();
     for iteration in 1..=iterations() {
         let (result, error) = runtime.block_on(run_once(Arc::clone(&config)));
-        record(case, read_size_mb, threads, scenario, iteration, &result, error.as_deref());
+        record(case, scenario, iteration, &result, error.as_deref());
         if let Some(e) = error {
             failures.push(format!("iteration {iteration}: {e}"));
         }
     }
 
-    assert!(failures.is_empty(), "{case} / {} failed: {failures:?}", scenario.name);
+    assert!(failures.is_empty(), "{} / {} failed: {failures:?}", case.name, scenario.name);
 }
 
 /// Runs scan + read/upload once. On failure, returns whatever was measured before the error.
@@ -139,7 +151,7 @@ async fn run_once(config: Arc<Config>) -> (BenchResult, Option<String>) {
         .sum();
 
     let start = Instant::now();
-    let outcome = reader::read_and_upload(files, Arc::clone(&config)).await;
+    let outcome = file_reader::read_and_upload(files, Arc::clone(&config)).await;
     result.read_upload = start.elapsed();
 
     let error = outcome.err().map(|e| format!("read/upload failed: {e}"));
@@ -147,18 +159,17 @@ async fn run_once(config: Arc<Config>) -> (BenchResult, Option<String>) {
 }
 
 fn record(
-    case: &str,
-    read_size_mb: u64,
-    threads: usize,
+    case: Case,
     scenario: Scenario,
     iteration: usize,
     r: &BenchResult,
     error: Option<&str>,
 ) {
     let status = if error.is_some() { "error" } else { "ok" };
+    let Case { name, read_size_mb, threads, channel_limit, upload_clients } = case;
 
     eprintln!(
-        "[BENCH] {case} #{iteration} | read={read_size_mb}MB threads={threads} | {} | {status} | \
+        "[BENCH] {name} #{iteration} | read={read_size_mb}MB threads={threads} channel={channel_limit} uploads={upload_clients} | {} | {status} | \
          files={} bytes={} | scan={:.2?} read+upload={:.2?} total={:.2?} | {:.1} MB/s {:.1} files/s{}",
         scenario.name,
         r.files,
@@ -175,7 +186,7 @@ fn record(
     let timestamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
     writeln!(
         file,
-        "{timestamp},{case},{read_size_mb},{threads},{},{iteration},{status},{},{},{:.3},{:.3},{:.3},{:.2},{:.2},{}",
+        "{timestamp},{name},{read_size_mb},{threads},{channel_limit},{upload_clients},{},{iteration},{status},{},{},{:.3},{:.3},{:.3},{:.2},{:.2},{}",
         csv_field(scenario.name),
         r.files,
         r.total_bytes,
@@ -233,15 +244,15 @@ fn csv_field(value: &str) -> String {
 /// Generates `mod <case> { #[test] fn <scenario>() ... }` for every case x scenario pair.
 macro_rules! bench_matrix {
     (
-        cases: { $($case:ident => (read_mb: $read:expr, threads: $threads:expr)),* $(,)? },
+        cases: { $($case:ident => ($read:expr, $threads:expr, $channel:expr, $uploads:expr)),* $(,)? },
         scenarios: $scenarios:tt $(,)?
     ) => {
-        $( bench_case!($case, $read, $threads, $scenarios); )*
+        $( bench_case!($case, $read, $threads, $channel, $uploads, $scenarios); )*
     };
 }
 
 macro_rules! bench_case {
-    ($case:ident, $read:expr, $threads:expr, { $($scenario:ident => $dir:expr),* $(,)? }) => {
+    ($case:ident, $read:expr, $threads:expr, $channel:expr, $uploads:expr, { $($scenario:ident => $dir:expr),* $(,)? }) => {
         mod $case {
             use super::*;
             $(
@@ -249,7 +260,14 @@ macro_rules! bench_case {
                 #[ignore = "benchmark"]
                 fn $scenario() {
                     let scenario = Scenario { name: stringify!($scenario), directory: $dir };
-                    run_bench(stringify!($case), $read, $threads, scenario);
+                    let case = Case {
+                        name: stringify!($case),
+                        read_size_mb: $read,
+                        threads: $threads,
+                        channel_limit: $channel,
+                        upload_clients: $uploads,
+                    };
+                    run_bench(case, scenario);
                 }
             )*
         }
@@ -257,21 +275,266 @@ macro_rules! bench_case {
 }
 
 bench_matrix! {
+    // case => (read size MB, reader threads, channel limit, upload clients)
+    // Name = r<read MB>_t<threads>_c<channel>_u<uploads>. Full grid (256 cases):
+    // read [1, 4, 16, 32] x threads [16, 64, 128, 256] x channel [64, 256, 1024, 4096] x uploads [64, 128, 256, 512].
     cases: {
-        // Cases I-VI (from the original plan)
-        case_01 => (read_mb: 16, threads: 128),
-        case_02 => (read_mb: 8,  threads: 128),
-        case_03 => (read_mb: 4,  threads: 128),
-        case_04 => (read_mb: 16, threads: 64),
-        case_05 => (read_mb: 8,  threads: 64),
-        case_06 => (read_mb: 4,  threads: 64),
-        // Cases VII-XII: extend the thread axis both ways
-        case_07 => (read_mb: 16, threads: 256),
-        case_08 => (read_mb: 8,  threads: 256),
-        case_09 => (read_mb: 4,  threads: 256),
-        case_10 => (read_mb: 16, threads: 32),
-        case_11 => (read_mb: 8,  threads: 32),
-        case_12 => (read_mb: 4,  threads: 32),
+        r1_t16_c64_u64 => (1, 16, 64, 64),
+        r1_t16_c64_u128 => (1, 16, 64, 128),
+        r1_t16_c64_u256 => (1, 16, 64, 256),
+        r1_t16_c64_u512 => (1, 16, 64, 512),
+        r1_t16_c256_u64 => (1, 16, 256, 64),
+        r1_t16_c256_u128 => (1, 16, 256, 128),
+        r1_t16_c256_u256 => (1, 16, 256, 256),
+        r1_t16_c256_u512 => (1, 16, 256, 512),
+        r1_t16_c1024_u64 => (1, 16, 1024, 64),
+        r1_t16_c1024_u128 => (1, 16, 1024, 128),
+        r1_t16_c1024_u256 => (1, 16, 1024, 256),
+        r1_t16_c1024_u512 => (1, 16, 1024, 512),
+        r1_t16_c4096_u64 => (1, 16, 4096, 64),
+        r1_t16_c4096_u128 => (1, 16, 4096, 128),
+        r1_t16_c4096_u256 => (1, 16, 4096, 256),
+        r1_t16_c4096_u512 => (1, 16, 4096, 512),
+        r1_t64_c64_u64 => (1, 64, 64, 64),
+        r1_t64_c64_u128 => (1, 64, 64, 128),
+        r1_t64_c64_u256 => (1, 64, 64, 256),
+        r1_t64_c64_u512 => (1, 64, 64, 512),
+        r1_t64_c256_u64 => (1, 64, 256, 64),
+        r1_t64_c256_u128 => (1, 64, 256, 128),
+        r1_t64_c256_u256 => (1, 64, 256, 256),
+        r1_t64_c256_u512 => (1, 64, 256, 512),
+        r1_t64_c1024_u64 => (1, 64, 1024, 64),
+        r1_t64_c1024_u128 => (1, 64, 1024, 128),
+        r1_t64_c1024_u256 => (1, 64, 1024, 256),
+        r1_t64_c1024_u512 => (1, 64, 1024, 512),
+        r1_t64_c4096_u64 => (1, 64, 4096, 64),
+        r1_t64_c4096_u128 => (1, 64, 4096, 128),
+        r1_t64_c4096_u256 => (1, 64, 4096, 256),
+        r1_t64_c4096_u512 => (1, 64, 4096, 512),
+        r1_t128_c64_u64 => (1, 128, 64, 64),
+        r1_t128_c64_u128 => (1, 128, 64, 128),
+        r1_t128_c64_u256 => (1, 128, 64, 256),
+        r1_t128_c64_u512 => (1, 128, 64, 512),
+        r1_t128_c256_u64 => (1, 128, 256, 64),
+        r1_t128_c256_u128 => (1, 128, 256, 128),
+        r1_t128_c256_u256 => (1, 128, 256, 256),
+        r1_t128_c256_u512 => (1, 128, 256, 512),
+        r1_t128_c1024_u64 => (1, 128, 1024, 64),
+        r1_t128_c1024_u128 => (1, 128, 1024, 128),
+        r1_t128_c1024_u256 => (1, 128, 1024, 256),
+        r1_t128_c1024_u512 => (1, 128, 1024, 512),
+        r1_t128_c4096_u64 => (1, 128, 4096, 64),
+        r1_t128_c4096_u128 => (1, 128, 4096, 128),
+        r1_t128_c4096_u256 => (1, 128, 4096, 256),
+        r1_t128_c4096_u512 => (1, 128, 4096, 512),
+        r1_t256_c64_u64 => (1, 256, 64, 64),
+        r1_t256_c64_u128 => (1, 256, 64, 128),
+        r1_t256_c64_u256 => (1, 256, 64, 256),
+        r1_t256_c64_u512 => (1, 256, 64, 512),
+        r1_t256_c256_u64 => (1, 256, 256, 64),
+        r1_t256_c256_u128 => (1, 256, 256, 128),
+        r1_t256_c256_u256 => (1, 256, 256, 256),
+        r1_t256_c256_u512 => (1, 256, 256, 512),
+        r1_t256_c1024_u64 => (1, 256, 1024, 64),
+        r1_t256_c1024_u128 => (1, 256, 1024, 128),
+        r1_t256_c1024_u256 => (1, 256, 1024, 256),
+        r1_t256_c1024_u512 => (1, 256, 1024, 512),
+        r1_t256_c4096_u64 => (1, 256, 4096, 64),
+        r1_t256_c4096_u128 => (1, 256, 4096, 128),
+        r1_t256_c4096_u256 => (1, 256, 4096, 256),
+        r1_t256_c4096_u512 => (1, 256, 4096, 512),
+        r4_t16_c64_u64 => (4, 16, 64, 64),
+        r4_t16_c64_u128 => (4, 16, 64, 128),
+        r4_t16_c64_u256 => (4, 16, 64, 256),
+        r4_t16_c64_u512 => (4, 16, 64, 512),
+        r4_t16_c256_u64 => (4, 16, 256, 64),
+        r4_t16_c256_u128 => (4, 16, 256, 128),
+        r4_t16_c256_u256 => (4, 16, 256, 256),
+        r4_t16_c256_u512 => (4, 16, 256, 512),
+        r4_t16_c1024_u64 => (4, 16, 1024, 64),
+        r4_t16_c1024_u128 => (4, 16, 1024, 128),
+        r4_t16_c1024_u256 => (4, 16, 1024, 256),
+        r4_t16_c1024_u512 => (4, 16, 1024, 512),
+        r4_t16_c4096_u64 => (4, 16, 4096, 64),
+        r4_t16_c4096_u128 => (4, 16, 4096, 128),
+        r4_t16_c4096_u256 => (4, 16, 4096, 256),
+        r4_t16_c4096_u512 => (4, 16, 4096, 512),
+        r4_t64_c64_u64 => (4, 64, 64, 64),
+        r4_t64_c64_u128 => (4, 64, 64, 128),
+        r4_t64_c64_u256 => (4, 64, 64, 256),
+        r4_t64_c64_u512 => (4, 64, 64, 512),
+        r4_t64_c256_u64 => (4, 64, 256, 64),
+        r4_t64_c256_u128 => (4, 64, 256, 128),
+        r4_t64_c256_u256 => (4, 64, 256, 256),
+        r4_t64_c256_u512 => (4, 64, 256, 512),
+        r4_t64_c1024_u64 => (4, 64, 1024, 64),
+        r4_t64_c1024_u128 => (4, 64, 1024, 128),
+        r4_t64_c1024_u256 => (4, 64, 1024, 256),
+        r4_t64_c1024_u512 => (4, 64, 1024, 512),
+        r4_t64_c4096_u64 => (4, 64, 4096, 64),
+        r4_t64_c4096_u128 => (4, 64, 4096, 128),
+        r4_t64_c4096_u256 => (4, 64, 4096, 256),
+        r4_t64_c4096_u512 => (4, 64, 4096, 512),
+        r4_t128_c64_u64 => (4, 128, 64, 64),
+        r4_t128_c64_u128 => (4, 128, 64, 128),
+        r4_t128_c64_u256 => (4, 128, 64, 256),
+        r4_t128_c64_u512 => (4, 128, 64, 512),
+        r4_t128_c256_u64 => (4, 128, 256, 64),
+        r4_t128_c256_u128 => (4, 128, 256, 128),
+        r4_t128_c256_u256 => (4, 128, 256, 256),
+        r4_t128_c256_u512 => (4, 128, 256, 512),
+        r4_t128_c1024_u64 => (4, 128, 1024, 64),
+        r4_t128_c1024_u128 => (4, 128, 1024, 128),
+        r4_t128_c1024_u256 => (4, 128, 1024, 256),
+        r4_t128_c1024_u512 => (4, 128, 1024, 512),
+        r4_t128_c4096_u64 => (4, 128, 4096, 64),
+        r4_t128_c4096_u128 => (4, 128, 4096, 128),
+        r4_t128_c4096_u256 => (4, 128, 4096, 256),
+        r4_t128_c4096_u512 => (4, 128, 4096, 512),
+        r4_t256_c64_u64 => (4, 256, 64, 64),
+        r4_t256_c64_u128 => (4, 256, 64, 128),
+        r4_t256_c64_u256 => (4, 256, 64, 256),
+        r4_t256_c64_u512 => (4, 256, 64, 512),
+        r4_t256_c256_u64 => (4, 256, 256, 64),
+        r4_t256_c256_u128 => (4, 256, 256, 128),
+        r4_t256_c256_u256 => (4, 256, 256, 256),
+        r4_t256_c256_u512 => (4, 256, 256, 512),
+        r4_t256_c1024_u64 => (4, 256, 1024, 64),
+        r4_t256_c1024_u128 => (4, 256, 1024, 128),
+        r4_t256_c1024_u256 => (4, 256, 1024, 256),
+        r4_t256_c1024_u512 => (4, 256, 1024, 512),
+        r4_t256_c4096_u64 => (4, 256, 4096, 64),
+        r4_t256_c4096_u128 => (4, 256, 4096, 128),
+        r4_t256_c4096_u256 => (4, 256, 4096, 256),
+        r4_t256_c4096_u512 => (4, 256, 4096, 512),
+        r16_t16_c64_u64 => (16, 16, 64, 64),
+        r16_t16_c64_u128 => (16, 16, 64, 128),
+        r16_t16_c64_u256 => (16, 16, 64, 256),
+        r16_t16_c64_u512 => (16, 16, 64, 512),
+        r16_t16_c256_u64 => (16, 16, 256, 64),
+        r16_t16_c256_u128 => (16, 16, 256, 128),
+        r16_t16_c256_u256 => (16, 16, 256, 256),
+        r16_t16_c256_u512 => (16, 16, 256, 512),
+        r16_t16_c1024_u64 => (16, 16, 1024, 64),
+        r16_t16_c1024_u128 => (16, 16, 1024, 128),
+        r16_t16_c1024_u256 => (16, 16, 1024, 256),
+        r16_t16_c1024_u512 => (16, 16, 1024, 512),
+        r16_t16_c4096_u64 => (16, 16, 4096, 64),
+        r16_t16_c4096_u128 => (16, 16, 4096, 128),
+        r16_t16_c4096_u256 => (16, 16, 4096, 256),
+        r16_t16_c4096_u512 => (16, 16, 4096, 512),
+        r16_t64_c64_u64 => (16, 64, 64, 64),
+        r16_t64_c64_u128 => (16, 64, 64, 128),
+        r16_t64_c64_u256 => (16, 64, 64, 256),
+        r16_t64_c64_u512 => (16, 64, 64, 512),
+        r16_t64_c256_u64 => (16, 64, 256, 64),
+        r16_t64_c256_u128 => (16, 64, 256, 128),
+        r16_t64_c256_u256 => (16, 64, 256, 256),
+        r16_t64_c256_u512 => (16, 64, 256, 512),
+        r16_t64_c1024_u64 => (16, 64, 1024, 64),
+        r16_t64_c1024_u128 => (16, 64, 1024, 128),
+        r16_t64_c1024_u256 => (16, 64, 1024, 256),
+        r16_t64_c1024_u512 => (16, 64, 1024, 512),
+        r16_t64_c4096_u64 => (16, 64, 4096, 64),
+        r16_t64_c4096_u128 => (16, 64, 4096, 128),
+        r16_t64_c4096_u256 => (16, 64, 4096, 256),
+        r16_t64_c4096_u512 => (16, 64, 4096, 512),
+        r16_t128_c64_u64 => (16, 128, 64, 64),
+        r16_t128_c64_u128 => (16, 128, 64, 128),
+        r16_t128_c64_u256 => (16, 128, 64, 256),
+        r16_t128_c64_u512 => (16, 128, 64, 512),
+        r16_t128_c256_u64 => (16, 128, 256, 64),
+        r16_t128_c256_u128 => (16, 128, 256, 128),
+        r16_t128_c256_u256 => (16, 128, 256, 256),
+        r16_t128_c256_u512 => (16, 128, 256, 512),
+        r16_t128_c1024_u64 => (16, 128, 1024, 64),
+        r16_t128_c1024_u128 => (16, 128, 1024, 128),
+        r16_t128_c1024_u256 => (16, 128, 1024, 256),
+        r16_t128_c1024_u512 => (16, 128, 1024, 512),
+        r16_t128_c4096_u64 => (16, 128, 4096, 64),
+        r16_t128_c4096_u128 => (16, 128, 4096, 128),
+        r16_t128_c4096_u256 => (16, 128, 4096, 256),
+        r16_t128_c4096_u512 => (16, 128, 4096, 512),
+        r16_t256_c64_u64 => (16, 256, 64, 64),
+        r16_t256_c64_u128 => (16, 256, 64, 128),
+        r16_t256_c64_u256 => (16, 256, 64, 256),
+        r16_t256_c64_u512 => (16, 256, 64, 512),
+        r16_t256_c256_u64 => (16, 256, 256, 64),
+        r16_t256_c256_u128 => (16, 256, 256, 128),
+        r16_t256_c256_u256 => (16, 256, 256, 256),
+        r16_t256_c256_u512 => (16, 256, 256, 512),
+        r16_t256_c1024_u64 => (16, 256, 1024, 64),
+        r16_t256_c1024_u128 => (16, 256, 1024, 128),
+        r16_t256_c1024_u256 => (16, 256, 1024, 256),
+        r16_t256_c1024_u512 => (16, 256, 1024, 512),
+        r16_t256_c4096_u64 => (16, 256, 4096, 64),
+        r16_t256_c4096_u128 => (16, 256, 4096, 128),
+        r16_t256_c4096_u256 => (16, 256, 4096, 256),
+        r16_t256_c4096_u512 => (16, 256, 4096, 512),
+        r32_t16_c64_u64 => (32, 16, 64, 64),
+        r32_t16_c64_u128 => (32, 16, 64, 128),
+        r32_t16_c64_u256 => (32, 16, 64, 256),
+        r32_t16_c64_u512 => (32, 16, 64, 512),
+        r32_t16_c256_u64 => (32, 16, 256, 64),
+        r32_t16_c256_u128 => (32, 16, 256, 128),
+        r32_t16_c256_u256 => (32, 16, 256, 256),
+        r32_t16_c256_u512 => (32, 16, 256, 512),
+        r32_t16_c1024_u64 => (32, 16, 1024, 64),
+        r32_t16_c1024_u128 => (32, 16, 1024, 128),
+        r32_t16_c1024_u256 => (32, 16, 1024, 256),
+        r32_t16_c1024_u512 => (32, 16, 1024, 512),
+        r32_t16_c4096_u64 => (32, 16, 4096, 64),
+        r32_t16_c4096_u128 => (32, 16, 4096, 128),
+        r32_t16_c4096_u256 => (32, 16, 4096, 256),
+        r32_t16_c4096_u512 => (32, 16, 4096, 512),
+        r32_t64_c64_u64 => (32, 64, 64, 64),
+        r32_t64_c64_u128 => (32, 64, 64, 128),
+        r32_t64_c64_u256 => (32, 64, 64, 256),
+        r32_t64_c64_u512 => (32, 64, 64, 512),
+        r32_t64_c256_u64 => (32, 64, 256, 64),
+        r32_t64_c256_u128 => (32, 64, 256, 128),
+        r32_t64_c256_u256 => (32, 64, 256, 256),
+        r32_t64_c256_u512 => (32, 64, 256, 512),
+        r32_t64_c1024_u64 => (32, 64, 1024, 64),
+        r32_t64_c1024_u128 => (32, 64, 1024, 128),
+        r32_t64_c1024_u256 => (32, 64, 1024, 256),
+        r32_t64_c1024_u512 => (32, 64, 1024, 512),
+        r32_t64_c4096_u64 => (32, 64, 4096, 64),
+        r32_t64_c4096_u128 => (32, 64, 4096, 128),
+        r32_t64_c4096_u256 => (32, 64, 4096, 256),
+        r32_t64_c4096_u512 => (32, 64, 4096, 512),
+        r32_t128_c64_u64 => (32, 128, 64, 64),
+        r32_t128_c64_u128 => (32, 128, 64, 128),
+        r32_t128_c64_u256 => (32, 128, 64, 256),
+        r32_t128_c64_u512 => (32, 128, 64, 512),
+        r32_t128_c256_u64 => (32, 128, 256, 64),
+        r32_t128_c256_u128 => (32, 128, 256, 128),
+        r32_t128_c256_u256 => (32, 128, 256, 256),
+        r32_t128_c256_u512 => (32, 128, 256, 512),
+        r32_t128_c1024_u64 => (32, 128, 1024, 64),
+        r32_t128_c1024_u128 => (32, 128, 1024, 128),
+        r32_t128_c1024_u256 => (32, 128, 1024, 256),
+        r32_t128_c1024_u512 => (32, 128, 1024, 512),
+        r32_t128_c4096_u64 => (32, 128, 4096, 64),
+        r32_t128_c4096_u128 => (32, 128, 4096, 128),
+        r32_t128_c4096_u256 => (32, 128, 4096, 256),
+        r32_t128_c4096_u512 => (32, 128, 4096, 512),
+        r32_t256_c64_u64 => (32, 256, 64, 64),
+        r32_t256_c64_u128 => (32, 256, 64, 128),
+        r32_t256_c64_u256 => (32, 256, 64, 256),
+        r32_t256_c64_u512 => (32, 256, 64, 512),
+        r32_t256_c256_u64 => (32, 256, 256, 64),
+        r32_t256_c256_u128 => (32, 256, 256, 128),
+        r32_t256_c256_u256 => (32, 256, 256, 256),
+        r32_t256_c256_u512 => (32, 256, 256, 512),
+        r32_t256_c1024_u64 => (32, 256, 1024, 64),
+        r32_t256_c1024_u128 => (32, 256, 1024, 128),
+        r32_t256_c1024_u256 => (32, 256, 1024, 256),
+        r32_t256_c1024_u512 => (32, 256, 1024, 512),
+        r32_t256_c4096_u64 => (32, 256, 4096, 64),
+        r32_t256_c4096_u128 => (32, 256, 4096, 128),
+        r32_t256_c4096_u256 => (32, 256, 4096, 256),
+        r32_t256_c4096_u512 => (32, 256, 4096, 512),
     },
     // Paths are relative to the crate root (where cargo runs tests).
     // Naming: t<folder total>_<file size>, plus t<folder total>_all for the whole parent folder.

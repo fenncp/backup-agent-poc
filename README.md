@@ -33,49 +33,49 @@ The benchmarks are tests in `src/tests.rs`. Each test runs one **case** (a read 
 
 Benchmarks are marked as ignored, so a plain `cargo test` skips them. Always use `--release` and `--ignored`. Use `--test-threads=1` so they run one at a time in a fixed order.
 
-Filters match any part of the test name. You can give several filters and any number of `--skip` options. Several filters select tests matching *any* of them. To require both a case and a scenario, write them as one filter, e.g. `case_01::t1gb_`.
+Filters match any part of the test name. You can give several filters and any number of `--skip` options. Several filters select tests matching *any* of them. To require both a case and a scenario, write them as one filter, e.g. `r4_t128_c1024_u128::t1gb_`.
 
 ```bash
 B="cargo test --release -- --ignored --test-threads=1"
 
-$B                                    # everything (240 tests)
-$B case_04                            # one case, every scenario
-$B case_01 case_04                    # several cases
+$B                                    # everything (6912 tests: use rounds, see Cases)
+$B r4_t128_c1024_u128                            # one case, every scenario
+$B r4_ r8_                    # several cases
 $B t1gb_                              # everything in test-data/1GB (subfolders + whole folder)
 $B t1gb_all                           # only the whole test-data/1GB folder, every case
 $B _all                               # every whole parent folder
 $B _64mb                              # 64MB files in every parent folder
 $B t1gb_64mb                          # one scenario, every case
-$B case_04::t1gb_                     # one case, everything in test-data/1GB
-$B case_04::t1gb_64mb                 # one case on one scenario
-$B --skip case_10 --skip t5gb_        # everything except some
+$B r4_t128_c1024_u128::t1gb_                     # one case, everything in test-data/1GB
+$B r4_t128_c1024_u128::t1gb_64mb                 # one case on one scenario
+$B --skip _t32_ --skip t5gb_        # everything except some
 cargo test --release -- --ignored --list t1gb_                         # preview what a filter selects
 ```
 
 To repeat each selected test N times (one CSV row per run), set `BENCH_ITERATIONS=N`:
 
 ```bash
-BENCH_ITERATIONS=3 cargo test --release -- --ignored --test-threads=1 case_04::t1gb_64mb
+BENCH_ITERATIONS=3 cargo test --release -- --ignored --test-threads=1 r4_t128_c1024_u128::t1gb_64mb
 ```
 
 To see a `[BENCH]` summary line for every run, add `--nocapture`. Otherwise the test runner only shows output for failed tests.
 
 ### Cases
 
-| Case | Read size | Threads |
+Every combination of these values (256 cases), named `r<read MB>_t<threads>_c<channel>_u<uploads>` (e.g. `r4_t128_c1024_u128`):
+
+| Setting | Values | Filter |
 |---|---|---|
-| case_01 | 16 MB | 128 |
-| case_02 | 8 MB | 128 |
-| case_03 | 4 MB | 128 |
-| case_04 | 16 MB | 64 |
-| case_05 | 8 MB | 64 |
-| case_06 | 4 MB | 64 |
-| case_07 | 16 MB | 256 |
-| case_08 | 8 MB | 256 |
-| case_09 | 4 MB | 256 |
-| case_10 | 16 MB | 32 |
-| case_11 | 8 MB | 32 |
-| case_12 | 4 MB | 32 |
+| Read size (MB) | 1, 4, 16, 32 | `r1_`, `r4_`, `r16_`, `r32_` |
+| Reader threads | 16, 64, 128, 256 | `_t16_`, `_t64_`, `_t128_`, `_t256_` |
+| Channel limit | 64, 256, 1024, 4096 | `_c64_`, `_c256_`, `_c1024_`, `_c4096_` |
+| Upload clients | 64, 128, 256, 512 | `_u64:`, `_u128:`, `_u256:`, `_u512:` |
+
+Running all 256 cases on all scenarios is too much. Run them in rounds:
+
+1. All cases on two typical scenarios: `$B t100mb_all t1gb_all` (512 tests).
+2. Sort `data/bench_results.csv` by `mb_per_sec` and keep the best 10–20 cases.
+3. Run only those cases on all scenarios.
 
 ### Scenarios
 
@@ -101,7 +101,7 @@ Each run adds a row to `data/bench_results.csv`. Runs that fail are recorded too
 | Column | Meaning |
 |---|---|
 | `timestamp` | Unix time the row was written |
-| `case`, `read_size_mb`, `threads` | Case settings |
+| `case`, `read_size_mb`, `threads`, `channel_limit`, `upload_clients` | Case settings |
 | `scenario` | Scenario name |
 | `iteration` | Run number within `BENCH_ITERATIONS` |
 | `status`, `error` | `ok` or `error`, and the error message |
