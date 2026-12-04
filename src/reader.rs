@@ -40,7 +40,7 @@ pub async fn read_and_upload(
 
     let config_clone = config.clone();
 
-    let uploader = Arc::new(Uploader::new()?);
+    let uploader = Arc::new(Uploader::new(config.number_of_upload_clients)?);
 
     let read_semaphore = Arc::new(Semaphore::new(config.reader_threads));
     let upload_semaphore = Arc::new(Semaphore::new(config.number_of_upload_clients));

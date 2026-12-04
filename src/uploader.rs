@@ -36,11 +36,11 @@ pub struct Uploader {
 
 impl Uploader {
     // Create the client once.
-    pub fn new() -> Result<Self, UploaderError> {
+    pub fn new(max_idle: usize) -> Result<Self, UploaderError> {
         let client = Client::builder()
             .connect_timeout(Duration::from_secs(10))
             .tcp_keepalive(Duration::from_secs(60))
-            .pool_max_idle_per_host(32)
+            .pool_max_idle_per_host(max_idle)
             .build()?;
 
         Ok(Self { client })
