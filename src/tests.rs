@@ -129,7 +129,7 @@ async fn run_once(config: Arc<Config>) -> (BenchResult, Option<String>) {
     let mut result = BenchResult::default();
 
     let start = Instant::now();
-    let files = match scanner::get_files_list(Arc::clone(&config)).await {
+    let files = match scanner::get_files_list(Arc::clone(&config), Default::default()).await {
         Ok(files) => files,
         Err(e) => {
             result.scan = start.elapsed();
