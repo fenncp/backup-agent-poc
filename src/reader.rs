@@ -136,8 +136,6 @@ async fn read_file(path: PathBuf, config: &Config, tx: Sender<Vec<u8>>) -> Resul
 
     let mut buffer = vec![0u8; read_chunk_size];
 
-    println!("Reading file {:?}", path.file_name());
-
     loop {
         let bytes_read = reader.read(&mut buffer).await?;
 
@@ -152,6 +150,7 @@ async fn read_file(path: PathBuf, config: &Config, tx: Sender<Vec<u8>>) -> Resul
 }
 
 async fn upload_file(data: Vec<u8>, url: &str, uploader: Arc<Uploader>) -> Result<(), UploaderError> {
-    uploader.upload_chunks(url, data).await?;
+    uploader.upload_chunks(url, data).await
+        .inspect_err(|e| println!("Upload File Error: {e}"))?;
     Ok(())
 }
