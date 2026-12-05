@@ -542,6 +542,8 @@ bench_matrix! {
     // folder. No name may be a substring of another, so an exact name selects exactly one scenario.
     scenarios: {
         // test-data/100MB
+        t100mb_50b   => "../../test-data/100MB/50B",    // 2097152 files
+        t100mb_512b   => "../../test-data/100MB/512B",  // 204800 files
         t100mb_4kb   => "../../test-data/100MB/4KB",    // 25601 files
         t100mb_16kb   => "../../test-data/100MB/16KB",  // 6401 files
         t100mb_1mb   => "../../test-data/100MB/1MB",    // 100 files
