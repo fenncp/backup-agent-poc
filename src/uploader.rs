@@ -1,14 +1,18 @@
 // Use reqwest for uploading files
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use reqwest::Client;
 use thiserror::Error;
+use tokio::time::sleep;
 
 #[derive(Debug, Error)]
 pub enum UploaderError {
     #[error("Client Error: {}", describe(.0))]
     ClientError(#[source] reqwest::Error),
+
+    #[error("Server Error")]
+    ServerError,
 }
 
 // Drop the SAS URL (it contains the signature) before storing the error.
@@ -52,15 +56,46 @@ impl Uploader {
         sas_url: &str,
         data: Vec<u8>,
     ) -> Result<(), UploaderError> {
-        let start = Instant::now();
-        self.client
-            .put(sas_url)
-            .header("x-ms-blob-type", "BlockBlob")
-            .body(data)
-            .send()
-            .await?
-            .error_for_status()?;
-        println!("Chunk uploaded in {:?}", start.elapsed());
-        Ok(())
+        let retries = 3;
+        let mut backoff = Duration::from_millis(1000); // in ms
+
+        for attempt in 0..retries {
+            let response = self.client
+                .put(sas_url)
+                .header("x-ms-blob-type", "BlockBlob")
+                .body(data.clone())
+                .send()
+                .await;
+
+            match response {
+                Ok(response) => {
+                    let status = response.status();
+                    if status.is_success() {
+                        return Ok(())
+                    }
+                    eprintln!("Error Status Code: {}", status.as_u16());
+                    if !status.is_server_error() {
+                        eprintln!("Client Error Occurred");
+                        response.error_for_status()?;
+                    }
+                }
+                Err(e) => {
+                    eprintln!("Network Error {}", e);
+                    // if !e.is_connect() && !e.is_timeout() {
+                    //     return Err(e.into());
+                    // }
+                }
+            }
+
+            if attempt + 1 == retries {
+                break;
+            }
+            let jitter = Duration::from_millis(rand::random_range(0..1000));
+            sleep(backoff + jitter).await;
+            backoff *= 2;
+            println!("Retrying {} times", attempt+1)
+        }
+
+        Err(UploaderError::ServerError)
     }
 }
