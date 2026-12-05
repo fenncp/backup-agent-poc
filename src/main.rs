@@ -9,7 +9,7 @@ mod scanner_simple;
 mod reader_tokio;
 
 mod config;
-mod metrics;
+mod stats;
 mod scanner;
 mod uploader;
 mod reader;
@@ -32,7 +32,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config = Arc::new(config::Config::new());
     
     // SCANNING FILES
-    let files_list = match file_scanner::get_files_list(Arc::clone(&config)).await {
+    let scanner_stats = Arc::new(stats::ScannerStats::default());
+    let scan_start = Instant::now();
+    let files_list = match file_scanner::get_files_list(Arc::clone(&config), Arc::clone(&scanner_stats)).await {
         Ok(files) => files,
         Err(e) => {
             eprintln!("Error Scanning Files list {}", e.to_string());
@@ -40,8 +42,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
 
-    println!("Files Found: {:?}", files_list.len());
-
+    scanner_stats.print(scan_start.elapsed(), config.scanner_threads);
 
     // READING AND CHUNKING
 
@@ -52,8 +53,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             std::process::exit(1);
         }
     };
-
-    println!("Total Time taken: {:?}", start.elapsed());
 
     Ok(())
 }

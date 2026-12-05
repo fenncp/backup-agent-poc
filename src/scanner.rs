@@ -1,13 +1,12 @@
 
 use std::{
-    collections::VecDeque, fs::{self, DirEntry}, io, path::PathBuf, sync::Arc,
+    collections::VecDeque, fs::{self, DirEntry}, io, path::PathBuf, sync::Arc, time::{Duration, Instant},
 };
 use thiserror::Error;
 use tokio::{
-    sync::mpsc::{self, Sender},
-    task::{JoinError, JoinSet},
+    sync::mpsc::{self, Sender}, task::{JoinError, JoinSet},
 };
-use crate::config::Config;
+use crate::{config::Config, stats::ScannerStats};
 
 #[derive(Debug, Error)]
 pub enum ScannerError {
@@ -20,78 +19,105 @@ pub enum ScannerError {
 
 pub async fn get_files_list(
     config: Arc<Config>,
+    stats: Arc<ScannerStats>,
 ) -> Result<Vec<DirEntry>, ScannerError> {
     let mut files_list = Vec::new();
     let mut pending_dirs = VecDeque::new();
     let mut tasks: JoinSet<io::Result<Vec<DirEntry>>> = JoinSet::new();
-    let (tx, mut rx) = mpsc::channel::<PathBuf>(config.bounded_channel_limit);
+    let (tx, mut rx) = mpsc::channel::<PathBuf>(config.scanner_channel_limit);
 
     // Spawn root directory
     let root = PathBuf::from(config.directory);
     let tx_root = tx.clone();
 
+    let stats_clone = Arc::clone(&stats);
     tasks.spawn_blocking(move || {
-        scan_directory(root, tx_root)
+        scan_directory(root, tx_root, stats_clone)
     });
 
+    let (mut waiting_thread, mut waiting_idle) = (Duration::ZERO, Duration::ZERO);
+
     loop {
+        // Collect available directory messages first, so they can be scheduled right away
+        while let Ok(directory) = rx.try_recv() {
+            pending_dirs.push_back(directory);
+            stats.record_pending_dirs(pending_dirs.len());
+        }
+
         // Schedule pending directories
-        while tasks.len() < config.reader_threads {
-            let Some(directory) = pending_dirs.pop_front() else {
+        while tasks.len() < config.scanner_threads {
+            let Some(directory) = pending_dirs.pop_back() else {
                 break;
             };
             let tx = tx.clone();
+            let stats_clone = Arc::clone(&stats);
             tasks.spawn_blocking(move || {
-                scan_directory(directory, tx)
+                scan_directory(directory, tx, stats_clone)
             });
-        }
-
-        // Collect available directory messages
-        while let Ok(directory) = rx.try_recv() {
-            pending_dirs.push_back(directory);
         }
 
         if tasks.is_empty() && pending_dirs.is_empty() {
             break;
         }
 
+        // Waiting = time in select! minus the work done when a result arrives.
+        // Directories are queued but every thread is busy: waiting for a free thread.
+        let dirs_waiting = !pending_dirs.is_empty();
+        let step = Instant::now();
+        let mut work = Duration::ZERO;
         tokio::select! {
             // New directory discovered
             Some(directory) = rx.recv() => {
+                let t = Instant::now();
                 pending_dirs.push_back(directory);
+                stats.record_pending_dirs(pending_dirs.len());
+                work = t.elapsed();
             }
             // Scanning task completed
             Some(result) = tasks.join_next(), if !tasks.is_empty() => {
+                let t = Instant::now();
                 let discovered_files = result??;
                 files_list.extend(discovered_files);
+                work = t.elapsed();
             }
         }
+        if dirs_waiting {
+            waiting_thread += step.elapsed() - work;
+        } else {
+            waiting_idle += step.elapsed() - work;
+        }
     }
+    stats.record_coordinator(waiting_thread, waiting_idle);
 
     Ok(files_list)
 }
 
-// Synchronous function
+// Synchronous function, runs on a blocking thread
 fn scan_directory(
     directory: PathBuf,
     tx: Sender<PathBuf>,
+    stats: Arc<ScannerStats>,
 ) -> io::Result<Vec<DirEntry>> {
-    println!("Scanning Directory: {}", directory.display());
-
     let mut local_files = Vec::new();
+    let mut total_files: u64 = 0;
 
     for entry in fs::read_dir(directory)? {
         let entry = entry?;
         let file_type = entry.file_type()?;
 
         if file_type.is_dir() {
-            // Blocking send from spawn_blocking thread
+            let start = Instant::now();
+            // Blocking send from a blocking thread
             tx.blocking_send(entry.path())
                 .map_err(|_| io::Error::other("Channel closed"))?;
+            stats.record_directory_send(start.elapsed());
+
         } else if file_type.is_file() {
+            total_files += 1;
             local_files.push(entry);
         }
     }
+    stats.record_directory_scan(total_files);
 
     Ok(local_files)
 }
