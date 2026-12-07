@@ -151,7 +151,7 @@ async fn run_once(config: Arc<Config>) -> (BenchResult, Option<String>) {
         .sum();
 
     let start = Instant::now();
-    let outcome = file_reader::read_and_upload(files, Arc::clone(&config)).await;
+    let outcome = file_reader::read_and_upload(files, Arc::clone(&config), Default::default(), Default::default()).await;
     result.read_upload = start.elapsed();
 
     let error = outcome.err().map(|e| format!("read/upload failed: {e}"));
