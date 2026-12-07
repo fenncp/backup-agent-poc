@@ -79,6 +79,7 @@ pub struct ReaderStats {
     // Added over all readers running in parallel
     pub total_read_time_ns: AtomicU64,
     pub channel_send_wait_ns: AtomicU64,
+    pub memory_wait_ns: AtomicU64,
     // File spawner (single task, so real time)
     pub waiting_reader_slot_ns: AtomicU64,
 }
@@ -100,6 +101,10 @@ impl ReaderStats {
 
     pub fn record_waiting_reader_slot(&self, duration: Duration) {
         add(&self.waiting_reader_slot_ns, duration);
+    }
+
+    pub fn record_memory_wait(&self, duration: Duration) {
+        add(&self.memory_wait_ns, duration);
     }
 
     pub fn record_channel_send_wait(&self, duration: Duration) {
@@ -124,11 +129,13 @@ impl ReaderStats {
         // Per chunk averages: total time / number of chunks. Percent is the share of one chunk's total.
         let read = per(secs(&self.total_read_time_ns), chunks_read);
         let send = per(secs(&self.channel_send_wait_ns), chunks_read);
-        let chunk_total = read + send;
+        let memory = per(secs(&self.memory_wait_ns), chunks_read);
+        let chunk_total = read + send + memory;
         let share = |t: f64| if chunk_total > 0.0 { t / chunk_total * 100.0 } else { 0.0 };
         println!("\nAverage per chunk ({chunk_total:.3}s total):");
         println!("  Read time:                         {read:.3}s ({:.2}%)", share(read));
         println!("  Channel send wait:                 {send:.3}s ({:.2}%)", share(send));
+        println!("  Memory wait:                       {memory:.3}s ({:.2}%)", share(memory));
         println!("===================================================\n");
     }
 }

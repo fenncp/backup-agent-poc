@@ -103,7 +103,7 @@ fn run_bench(case: Case, scenario: Scenario) {
     let config = Arc::new(Config {
         data_read_size_mb: case.read_size_mb,
         reader_threads: case.threads,
-        bounded_channel_limit: case.channel_limit,
+        reader_channel_limit: case.channel_limit,
         number_of_upload_clients: case.upload_clients,
         directory: scenario.directory,
         ..Config::new()

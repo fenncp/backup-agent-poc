@@ -20,10 +20,13 @@ use tokio::{
     io::{AsyncReadExt, BufReader},
     sync::{
         mpsc::{self, Sender, error::SendError},
-        Semaphore,
+        OwnedSemaphorePermit, Semaphore,
     },
     task::{JoinError, JoinSet},
 };
+
+// A chunk holds its memory permit until the upload finishes
+type Chunk = (Vec<u8>, OwnedSemaphorePermit);
 
 #[derive(Debug, Error)]
 pub enum ReaderError {
@@ -37,7 +40,7 @@ pub enum ReaderError {
     UploaderError(#[from] UploaderError),
 
     #[error("Sender Error: {0}")]
-    SenderError(#[from] SendError<Vec<u8>>),
+    SenderError(#[from] SendError<Chunk>),
 }
 
 pub async fn read_and_upload(
@@ -49,7 +52,7 @@ pub async fn read_and_upload(
     let mut reader_task: JoinSet<Result<(), ReaderError>> = JoinSet::new();
     let mut uploader_tasks: JoinSet<Result<(), UploaderError>> = JoinSet::new();
 
-    let (tx, mut rx) = mpsc::channel::<Vec<u8>>(config.bounded_channel_limit);
+    let (tx, mut rx) = mpsc::channel::<Chunk>(config.reader_channel_limit);
     let tx_clone = tx.clone();
 
     let config_clone = config.clone();
@@ -58,6 +61,9 @@ pub async fn read_and_upload(
 
     let read_semaphore = Arc::new(Semaphore::new(config.reader_threads));
     let upload_semaphore = Arc::new(Semaphore::new(config.number_of_upload_clients));
+
+    // Memory limit: 1 permit = 1 KB
+    let memory_semaphore = Arc::new(Semaphore::new(config.max_memory_used_mb * 1024));
 
     let stats_clone = Arc::clone(&stats);
 
@@ -87,6 +93,7 @@ pub async fn read_and_upload(
             stats_clone.record_waiting_reader_slot(wait.elapsed());
 
             let path = entry.path();
+            let memory_clone = Arc::clone(&memory_semaphore);
             let tx_clone = tx_clone.clone();
             let config_clone = config_clone.clone();
             let stats_clone = Arc::clone(&stats_clone);
@@ -94,7 +101,7 @@ pub async fn read_and_upload(
             read_file_tasks.spawn(async move {
                 let _permit = permit;
                 // A file that can't be read (e.g. permission denied) is counted, not fatal
-                if let Err(e) = read_file(path.clone(), &config_clone, tx_clone, Arc::clone(&stats_clone)).await {
+                if let Err(e) = read_file(path.clone(), &config_clone, tx_clone, memory_clone, Arc::clone(&stats_clone)).await {
                     stats_clone.record_file_failed();
                     println!("Read File Error: {}: {e}", path.display());
                 }
@@ -117,7 +124,7 @@ pub async fn read_and_upload(
         }
 
         tokio::select! {
-            Some(chunk) = rx.recv() => {
+            Some((chunk, memory_permit)) = rx.recv() => {
                 let sas_urls: Vec<&'static str> = config
                     .sas_url_pool
                     .iter()
@@ -139,6 +146,7 @@ pub async fn read_and_upload(
                 let stats_clone = Arc::clone(&uploader_stats);
                 uploader_tasks.spawn(async move {
                     let _permit = permit;
+                    let _memory_permit = memory_permit;
                     upload_file(chunk, &url, uploader_clone, stats_clone).await
                 });
             }
@@ -159,17 +167,27 @@ pub async fn read_and_upload(
 async fn read_file(
     path: PathBuf,
     config: &Config,
-    tx: Sender<Vec<u8>>,
+    tx: Sender<Chunk>,
+    memory: Arc<Semaphore>,
     stats: Arc<ReaderStats>,
 ) -> Result<(), ReaderError> {
-    let read_chunk_size = (config.data_read_size_mb * 1024 * 1024) as usize;
+    let read_chunk_size = (config.data_read_size_mb * 1024 * 1024) as usize; // In bytes
 
     let file = File::open(path.clone()).await?;
     let mut reader = BufReader::new(file);
 
-    let mut buffer = vec![0u8; read_chunk_size];
-
     loop {
+        // Wait until there is memory for one more chunk (permit is released after upload)
+        let wait = Instant::now();
+        let memory_permit = memory
+            .clone()
+            .acquire_many_owned((read_chunk_size / 1024) as u32)
+            .await
+            .expect("Semaphore closed");
+        stats.record_memory_wait(wait.elapsed());
+
+        let mut buffer = vec![0u8; read_chunk_size];
+
         let read_start = Instant::now();
         let bytes_read = reader.read(&mut buffer).await?;
         let read_duration = read_start.elapsed();
@@ -177,11 +195,12 @@ async fn read_file(
         if bytes_read == 0 {
             break;
         }
+        buffer.truncate(bytes_read);
 
         stats.record_read(bytes_read, read_duration);
 
         let send_start = Instant::now();
-        tx.send(buffer[..bytes_read].to_vec()).await?;
+        tx.send((buffer, memory_permit)).await?;
         stats.record_channel_send_wait(send_start.elapsed());
     }
 
