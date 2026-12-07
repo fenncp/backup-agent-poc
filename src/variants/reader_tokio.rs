@@ -36,7 +36,7 @@ pub async fn read_and_upload(
 ) -> Result<(), ReaderError> {
     let mut tasks: JoinSet<Result<(), ReaderError>> = JoinSet::new();
 
-    let uploader = Arc::new(Uploader::new(config.number_of_upload_clients)?);
+    let uploader = Arc::new(Uploader::new(config.number_of_upload_clients, config.bandwidth_limit_mbps)?);
 
     let semaphore = Arc::new(Semaphore::new(config.reader_threads));
 

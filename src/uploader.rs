@@ -4,7 +4,13 @@ use std::time::Duration;
 
 use reqwest::Client;
 use thiserror::Error;
-use tokio::time::sleep;
+
+use tokio::{sync::Mutex, time::{Instant, sleep}};
+
+use std::{
+    sync::Arc,
+};
+
 
 #[derive(Debug, Error)]
 pub enum UploaderError {
@@ -36,18 +42,21 @@ fn describe(e: &reqwest::Error) -> String {
 
 pub struct Uploader {
     client: Client,
+    limiter: Arc<BandwidthLimiter>,
 }
 
 impl Uploader {
     // Create the client once.
-    pub fn new(max_idle: usize) -> Result<Self, UploaderError> {
+    pub fn new(max_idle: usize, bandwidth_limit_mbps: u32) -> Result<Self, UploaderError> {
         let client = Client::builder()
             .connect_timeout(Duration::from_secs(10))
             .tcp_keepalive(Duration::from_secs(60))
             .pool_max_idle_per_host(max_idle)
             .build()?;
 
-        Ok(Self { client })
+        let limiter = BandwidthLimiter::new(bandwidth_limit_mbps);
+
+        Ok(Self { client, limiter })
     }
 
     // Reuse the same client for every upload.
@@ -60,6 +69,8 @@ impl Uploader {
         let mut backoff = Duration::from_millis(1000); // in ms
 
         for attempt in 0..retries {
+            self.limiter.acquire(data.len()).await;
+
             let response = self.client
                 .put(sas_url)
                 .header("x-ms-blob-type", "BlockBlob")
@@ -97,5 +108,41 @@ impl Uploader {
         }
 
         Err(UploaderError::ServerError)
+    }
+}
+
+
+pub struct BandwidthLimiter {
+    bytes_per_second: f64,
+    next_available: Mutex<Instant>,
+}
+
+impl BandwidthLimiter {
+    pub fn new(mbps: u32) -> Arc<Self> {
+        Arc::new(Self {
+            // Convert Mbps to bytes per second.
+            bytes_per_second: (mbps as f64 * 1_000_000.0) / 8.0,
+            next_available: Mutex::new(Instant::now()),
+        })
+    }
+
+    pub async fn acquire(&self, bytes: usize) {
+        // Calculate how long this payload should take.
+        let duration = Duration::from_secs_f64(
+            bytes as f64 / self.bytes_per_second
+        );
+
+        // Reserve bandwidth time.
+        let mut next = self.next_available.lock().await;
+
+        let now = Instant::now();
+        let scheduled = (*next).max(now);
+
+        *next = scheduled + duration;
+
+        drop(next);
+
+        // Wait until the reserved time.
+        tokio::time::sleep_until(scheduled.into()).await;
     }
 }

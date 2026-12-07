@@ -46,13 +46,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // READING AND CHUNKING
 
-    match file_reader::read_and_upload(files_list, config).await {
+    let reader_stats = Arc::new(stats::ReaderStats::default());
+    let uploader_stats = Arc::new(stats::UploaderStats::default());
+    let read_start = Instant::now();
+    match file_reader::read_and_upload(files_list, config, Arc::clone(&reader_stats), Arc::clone(&uploader_stats)).await {
         Ok(files) => files,
         Err(e) => {
             eprintln!("Error Reading/Uploading Files list {}", e.to_string());
             std::process::exit(1);
         }
     };
+
+    reader_stats.print(read_start.elapsed());
+    uploader_stats.print(read_start.elapsed());
+
+    println!("Total Time: {:?}", start.elapsed());
 
     Ok(())
 }
