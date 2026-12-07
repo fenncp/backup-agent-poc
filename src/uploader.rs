@@ -65,6 +65,8 @@ impl Uploader {
         sas_url: &str,
         data: Vec<u8>,
     ) -> Result<(), UploaderError> {
+        // Bytes clones share the buffer, so retries don't copy the chunk
+        let data = bytes::Bytes::from(data);
         let retries = 3;
         let mut backoff = Duration::from_millis(1000); // in ms
 
