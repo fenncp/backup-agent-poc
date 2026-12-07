@@ -64,27 +64,31 @@ pub async fn get_files_list(
         // Directories are queued but every thread is busy: waiting for a free thread.
         let dirs_waiting = !pending_dirs.is_empty();
         let step = Instant::now();
-        let mut work = Duration::ZERO;
+        let mut waited = Duration::ZERO;
+
         tokio::select! {
             // New directory discovered
             Some(directory) = rx.recv() => {
-                let t = Instant::now();
+                waited = step.elapsed();
+
                 pending_dirs.push_back(directory);
                 stats.record_pending_dirs(pending_dirs.len());
-                work = t.elapsed();
             }
+
             // Scanning task completed
             Some(result) = tasks.join_next(), if !tasks.is_empty() => {
-                let t = Instant::now();
+                waited = step.elapsed();
+
                 let discovered_files = result??;
                 files_list.extend(discovered_files);
-                work = t.elapsed();
             }
         }
+
+
         if dirs_waiting {
-            waiting_thread += step.elapsed() - work;
+            waiting_thread += waited;
         } else {
-            waiting_idle += step.elapsed() - work;
+            waiting_idle += waited;
         }
     }
     stats.record_coordinator(waiting_thread, waiting_idle);
