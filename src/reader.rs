@@ -4,7 +4,7 @@ use std::{
     io::{self, Read},
     path::PathBuf,
     sync::Arc,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use crate::{
@@ -60,8 +60,8 @@ pub async fn read_and_upload(
     let read_semaphore = Arc::new(Semaphore::new(config.reader_threads));
     let upload_semaphore = Arc::new(Semaphore::new(config.uploader_threads));
 
-    // Memory limit: 1 permit = 1 KB
-    let memory_semaphore = Arc::new(Semaphore::new(config.max_memory_used_mb * 1024));
+    // Memory limit: 1 permit = 1 B
+    let memory_semaphore = Arc::new(Semaphore::new(config.max_memory_used_mb * 1024 * 1024));
 
     let stats_clone = Arc::clone(&stats);
 
@@ -82,13 +82,8 @@ pub async fn read_and_upload(
                 continue;
             }
 
-            let wait = Instant::now();
-            let permit = read_semaphore
-                .clone()
-                .acquire_owned()
-                .await
-                .expect("Semaphore closed");
-            stats_clone.record_waiting_reader_slot(wait.elapsed());
+            let (permit, waited) = acquire(&read_semaphore, 1).await;
+            stats_clone.record_waiting_reader_slot(waited);
 
             let path = entry.path();
             let memory_clone = Arc::clone(&memory_semaphore);
@@ -133,13 +128,8 @@ pub async fn read_and_upload(
                 let url = sas_urls.get(current_url_index).unwrap().to_string();
                 let uploader_clone = Arc::clone(&uploader);
 
-                let wait = Instant::now();
-                let permit = upload_semaphore
-                    .clone()
-                    .acquire_owned()
-                    .await
-                    .expect("Semaphore closed");
-                uploader_stats.record_waiting_upload_slot(wait.elapsed());
+                let (permit, waited) = acquire(&upload_semaphore, 1).await;
+                uploader_stats.record_waiting_upload_slot(waited);
 
                 let stats_clone = Arc::clone(&uploader_stats);
                 uploader_tasks.spawn(async move {
@@ -181,15 +171,8 @@ async fn read_file(
 
     loop {
         // Wait until there is memory for one more chunk (permit is released after upload)
-        let wait = Instant::now();
-        let memory_permit = memory
-            .clone()
-            .acquire_many_owned((read_chunk_size / 1024) as u32)
-            .await
-            .expect("Semaphore closed");
-        stats.record_memory_wait(wait.elapsed());
-
-        // Blocking read straight into the chunk buffer, filling the whole chunk
+        let (memory_permit, waited) = acquire(&memory, read_chunk_size as u32).await;
+        stats.record_memory_wait(waited);
         let (returned_file, buffer, read_duration) = tokio::task::spawn_blocking(move || {
             let read_start = Instant::now();
             let mut buffer = vec![0u8; read_chunk_size];
@@ -213,9 +196,15 @@ async fn read_file(
         }
         stats.record_read(bytes_read, read_duration);
 
-        let send_start = Instant::now();
-        tx.send((buffer, memory_permit)).await?;
-        stats.record_channel_send_wait(send_start.elapsed());
+        let waited = match tx.try_send((buffer, memory_permit)) {
+            Ok(()) => None,
+            Err(e) => {
+                let send_start = Instant::now();
+                tx.send(e.into_inner()).await?;
+                Some(send_start.elapsed())
+            }
+        };
+        stats.record_channel_send_wait(waited);
     }
 
     stats.record_file_completed();
@@ -229,15 +218,24 @@ async fn upload_file(
     stats: Arc<UploaderStats>,
 ) -> Result<(), UploaderError> {
     let bytes = data.len();
-    let start = Instant::now();
     uploader
-        .upload_chunks(url, data)
+        .upload_chunks(url, data, &stats)
         .await
         .inspect_err(|e| {
             stats.record_upload_failure();
             println!("Upload File Error: {e}");
         })?;
-    stats.record_upload(bytes, start.elapsed());
+    stats.record_upload(bytes);
 
     Ok(())
+}
+
+// Takes `n` permits. Returns how long it waited (None if they were free right away).
+async fn acquire(semaphore: &Arc<Semaphore>, n: u32) -> (OwnedSemaphorePermit, Option<Duration>) {
+    if let Ok(permit) = semaphore.clone().try_acquire_many_owned(n) {
+        return (permit, None);
+    }
+    let start = Instant::now();
+    let permit = semaphore.clone().acquire_many_owned(n).await.expect("Semaphore closed");
+    (permit, Some(start.elapsed()))
 }
