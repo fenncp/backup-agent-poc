@@ -4,8 +4,6 @@ use std::time::Duration;
 #[derive(Default)]
 pub struct ScannerStats {
     pub directories_sent: AtomicU64,
-    // Most directories queued in pending_dirs at once (the scanner's memory high point)
-    pub peak_pending_dirs: AtomicU64,
     pub total_files: AtomicU64,
 
     // Scan threads: time spent scanning and waiting for channel room (added over all threads)
@@ -30,10 +28,6 @@ impl ScannerStats {
         add(&self.send_ns, wait);
     }
 
-    pub fn record_pending_dirs(&self, len: usize) {
-        self.peak_pending_dirs.fetch_max(len as u64, Ordering::Relaxed);
-    }
-
     pub fn record_directory_scan(&self, files: u64) {
         self.total_files.fetch_add(files, Ordering::Relaxed);
     }
@@ -49,13 +43,11 @@ impl ScannerStats {
 
         let sent = self.directories_sent.load(Ordering::Relaxed);
         let files = self.total_files.load(Ordering::Relaxed);
-        let peak_pending = self.peak_pending_dirs.load(Ordering::Relaxed);
 
         println!("\n================== SCANNER STATS ==================");
         println!("Directories found:                    {sent}");
         println!("Files found:                          {files}");
         println!("Files/sec:                            {:.2}", if total > 0.0 { files as f64 / total } else { 0.0 });
-        println!("Most directories in main queue:       {peak_pending}");
 
         let waiting = secs(&self.coord_waiting_ns);
         let sending = secs(&self.send_ns) / threads.max(1) as f64;

@@ -34,7 +34,6 @@ pub async fn get_files_list(
         while let Ok(directory) = rx.try_recv() {
             pending_dirs.push_back(directory);
         }
-        stats.record_pending_dirs(pending_dirs.len());
 
         // Schedule pending directories
         while tasks.len() < config.scanner_threads {
