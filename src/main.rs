@@ -17,6 +17,9 @@ mod reader;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+mod test_support;
+
 // use scanner_simple as file_scanner;
 // use scanner_fs_tokio as file_scanner;
 use scanner as file_scanner;

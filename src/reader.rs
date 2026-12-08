@@ -239,3 +239,207 @@ async fn acquire(semaphore: &Arc<Semaphore>, n: u32) -> (OwnedSemaphorePermit, O
     let permit = semaphore.clone().acquire_many_owned(n).await.expect("Semaphore closed");
     (permit, Some(start.elapsed()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::{TempDir, start_server, test_config};
+    use std::sync::atomic::Ordering;
+
+    const MIB: usize = 1024 * 1024;
+
+    struct Run {
+        result: Result<(), ReaderError>,
+        reader: Arc<ReaderStats>,
+        uploader: Arc<UploaderStats>,
+    }
+
+    async fn run(files: Vec<DirEntry>, config: Config) -> Run {
+        let reader = Arc::new(ReaderStats::default());
+        let uploader = Arc::new(UploaderStats::default());
+        // A timeout turns a deadlock into a failure
+        let result = tokio::time::timeout(
+            Duration::from_secs(60),
+            read_and_upload(files, Arc::new(config), reader.clone(), uploader.clone()),
+        )
+        .await
+        .expect("read_and_upload hung");
+        Run { result, reader, uploader }
+    }
+
+    #[tokio::test]
+    async fn acquire_is_immediate_when_free() {
+        let semaphore = Arc::new(Semaphore::new(5));
+        let (_permit, waited) = acquire(&semaphore, 3).await;
+        assert!(waited.is_none());
+        assert_eq!(semaphore.available_permits(), 2);
+    }
+
+    #[tokio::test]
+    async fn acquire_waits_until_permits_are_released() {
+        let semaphore = Arc::new(Semaphore::new(2));
+        let (held, _) = acquire(&semaphore, 2).await;
+
+        let releaser = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            drop(held);
+        });
+        let (_permit, waited) = acquire(&semaphore, 1).await;
+        assert!(waited.expect("should have waited") >= Duration::from_millis(40));
+        releaser.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn empty_file_list_does_nothing() {
+        let server = start_server(&[201]).await;
+        let dir = TempDir::new();
+        let r = run(vec![], test_config(dir.path(), server.url)).await;
+        r.result.unwrap();
+        assert_eq!(server.requests(), 0);
+        assert_eq!(r.reader.completed_files.load(Ordering::Relaxed), 0);
+    }
+
+    // Chunk edge cases: empty, 1 byte, exactly one chunk, one chunk + 1 byte, 2.5 chunks
+    #[tokio::test]
+    async fn splits_files_into_chunks_and_uploads_every_byte() {
+        let server = start_server(&[201]).await;
+        let dir = TempDir::new();
+        let sizes = [0, 1, MIB, MIB + 1, 5 * MIB / 2];
+        for (i, size) in sizes.iter().enumerate() {
+            dir.file(&format!("f{i}"), *size);
+        }
+
+        let r = run(dir.entries(), test_config(dir.path(), server.url)).await;
+        r.result.unwrap();
+
+        let total: usize = sizes.iter().sum();
+        assert_eq!(server.requests(), 1 + 1 + 2 + 3); // empty file sends nothing
+        assert_eq!(server.bytes(), total as u64);
+
+        assert_eq!(r.reader.completed_files.load(Ordering::Relaxed), 5);
+        assert_eq!(r.reader.failed_files.load(Ordering::Relaxed), 0);
+        assert_eq!(r.reader.total_bytes_read.load(Ordering::Relaxed), total as u64);
+        assert_eq!(r.reader.total_chunks_read.load(Ordering::Relaxed), 7);
+        assert_eq!(r.uploader.total_upload_chunks.load(Ordering::Relaxed), 7);
+        assert_eq!(r.uploader.total_bytes_uploaded.load(Ordering::Relaxed), total as u64);
+        assert_eq!(r.uploader.failed_uploads.load(Ordering::Relaxed), 0);
+    }
+
+    #[tokio::test]
+    async fn folders_in_the_list_are_skipped() {
+        let server = start_server(&[201]).await;
+        let dir = TempDir::new();
+        dir.file("a", 10);
+        dir.dir("sub");
+
+        let r = run(dir.entries(), test_config(dir.path(), server.url)).await;
+        r.result.unwrap();
+        assert_eq!(r.reader.completed_files.load(Ordering::Relaxed), 1);
+        assert_eq!(r.reader.failed_files.load(Ordering::Relaxed), 0);
+        assert_eq!(server.requests(), 1);
+    }
+
+    #[tokio::test]
+    async fn file_deleted_after_scan_is_counted_as_failed_and_others_continue() {
+        let server = start_server(&[201]).await;
+        let dir = TempDir::new();
+        let gone = dir.file("gone", 10);
+        dir.file("stays", 10);
+        let entries = dir.entries();
+        std::fs::remove_file(gone).unwrap();
+
+        let r = run(entries, test_config(dir.path(), server.url)).await;
+        r.result.unwrap();
+        assert_eq!(r.reader.failed_files.load(Ordering::Relaxed), 1);
+        assert_eq!(r.reader.completed_files.load(Ordering::Relaxed), 1);
+        assert_eq!(server.requests(), 1);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn unreadable_file_is_counted_as_failed_and_others_continue() {
+        use std::os::unix::fs::PermissionsExt;
+        let server = start_server(&[201]).await;
+        let dir = TempDir::new();
+        let locked = dir.file("locked", 10);
+        dir.file("ok", 10);
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let can_still_read = std::fs::File::open(&locked).is_ok(); // true when running as root
+
+        let r = run(dir.entries(), test_config(dir.path(), server.url)).await;
+        r.result.unwrap();
+
+        let failed = if can_still_read { 0 } else { 1 };
+        assert_eq!(r.reader.failed_files.load(Ordering::Relaxed), failed);
+        assert_eq!(r.reader.completed_files.load(Ordering::Relaxed), 2 - failed);
+    }
+
+    // The memory limit is exactly one chunk: chunks must go through one at a time without deadlock
+    #[tokio::test]
+    async fn memory_limit_of_one_chunk_still_finishes() {
+        let server = start_server(&[201]).await;
+        let dir = TempDir::new();
+        for i in 0..6 {
+            dir.file(&format!("f{i}"), 2 * MIB);
+        }
+        let mut config = test_config(dir.path(), server.url);
+        config.max_memory_used_mb = 1;
+
+        let r = run(dir.entries(), config).await;
+        r.result.unwrap();
+        assert_eq!(server.requests(), 12);
+        assert!(r.reader.memory_waits.load(Ordering::Relaxed) > 0, "should have waited for memory");
+    }
+
+    // One reader, one uploader, channel of one: the smallest setup must not deadlock
+    #[tokio::test]
+    async fn smallest_settings_still_finish() {
+        let server = start_server(&[201]).await;
+        let dir = TempDir::new();
+        for i in 0..5 {
+            dir.file(&format!("f{i}"), MIB + 10);
+        }
+        let mut config = test_config(dir.path(), server.url);
+        config.reader_threads = 1;
+        config.reader_channel_limit = 1;
+        config.uploader_threads = 1;
+
+        let r = run(dir.entries(), config).await;
+        r.result.unwrap();
+        assert_eq!(server.requests(), 10);
+    }
+
+    #[tokio::test]
+    async fn more_files_than_reader_threads_all_get_read() {
+        let server = start_server(&[201]).await;
+        let dir = TempDir::new();
+        for i in 0..100 {
+            dir.file(&format!("f{i}"), 100);
+        }
+        let mut config = test_config(dir.path(), server.url);
+        config.reader_threads = 3;
+
+        let r = run(dir.entries(), config).await;
+        r.result.unwrap();
+        assert_eq!(r.reader.completed_files.load(Ordering::Relaxed), 100);
+        assert_eq!(server.requests(), 100);
+    }
+
+    // A failed upload is counted and logged. It does not stop the run (the upload task's own error is ignored)
+    #[tokio::test]
+    async fn upload_failure_is_counted_and_the_run_continues() {
+        let server = start_server(&[403, 201]).await;
+        let dir = TempDir::new();
+        dir.file("a", 10);
+        dir.file("b", 10);
+
+        let mut config = test_config(dir.path(), server.url);
+        config.uploader_threads = 1; // one at a time, so the first request gets the 403
+        let r = run(dir.entries(), config).await;
+
+        r.result.unwrap();
+        assert_eq!(r.uploader.failed_uploads.load(Ordering::Relaxed), 1);
+        assert_eq!(r.uploader.total_upload_chunks.load(Ordering::Relaxed), 1);
+        assert_eq!(server.requests(), 2);
+    }
+}
