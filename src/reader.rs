@@ -1,7 +1,7 @@
 
 use std::{
-    fs::DirEntry,
-    io,
+    fs::{DirEntry, File},
+    io::{self, Read},
     path::PathBuf,
     sync::Arc,
     time::Instant,
@@ -16,8 +16,6 @@ use crate::{
 use thiserror::Error;
 
 use tokio::{
-    fs::File,
-    io::{AsyncReadExt, BufReader},
     sync::{
         mpsc::{self, Sender, error::SendError},
         OwnedSemaphorePermit, Semaphore,
@@ -57,10 +55,10 @@ pub async fn read_and_upload(
 
     let config_clone = config.clone();
 
-    let uploader = Arc::new(Uploader::new(config.number_of_upload_clients, config.bandwidth_limit_mbps)?);
+    let uploader = Arc::new(Uploader::new(config.uploader_threads, config.bandwidth_limit_mbps)?);
 
     let read_semaphore = Arc::new(Semaphore::new(config.reader_threads));
-    let upload_semaphore = Arc::new(Semaphore::new(config.number_of_upload_clients));
+    let upload_semaphore = Arc::new(Semaphore::new(config.uploader_threads));
 
     // Memory limit: 1 permit = 1 KB
     let memory_semaphore = Arc::new(Semaphore::new(config.max_memory_used_mb * 1024));
@@ -173,8 +171,7 @@ async fn read_file(
 ) -> Result<(), ReaderError> {
     let read_chunk_size = (config.data_read_size_mb * 1024 * 1024) as usize; // In bytes
 
-    let file = File::open(path.clone()).await?;
-    let mut reader = BufReader::new(file);
+    let mut file = tokio::task::spawn_blocking(move || File::open(path)).await??;
 
     loop {
         // Wait until there is memory for one more chunk (permit is released after upload)
@@ -186,17 +183,28 @@ async fn read_file(
             .expect("Semaphore closed");
         stats.record_memory_wait(wait.elapsed());
 
-        let mut buffer = vec![0u8; read_chunk_size];
-
-        let read_start = Instant::now();
-        let bytes_read = reader.read(&mut buffer).await?;
-        let read_duration = read_start.elapsed();
+        // Blocking read straight into the chunk buffer, filling the whole chunk
+        let (returned_file, buffer, read_duration) = tokio::task::spawn_blocking(move || {
+            let read_start = Instant::now();
+            let mut buffer = vec![0u8; read_chunk_size];
+            let mut filled = 0;
+            while filled < buffer.len() {
+                let n = file.read(&mut buffer[filled..])?;
+                if n == 0 {
+                    break;
+                }
+                filled += n;
+            }
+            buffer.truncate(filled);
+            Ok::<_, io::Error>((file, buffer, read_start.elapsed()))
+        })
+        .await??;
+        file = returned_file;
+        let bytes_read = buffer.len();
 
         if bytes_read == 0 {
             break;
         }
-        buffer.truncate(bytes_read);
-
         stats.record_read(bytes_read, read_duration);
 
         let send_start = Instant::now();
