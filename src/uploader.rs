@@ -87,6 +87,7 @@ impl Uploader {
                         return Ok(())
                     }
                     eprintln!("Error Status Code: {}", status.as_u16());
+                    // Handle 429 for retry
                     if !status.is_server_error() {
                         eprintln!("Client Error Occurred");
                         response.error_for_status()?;

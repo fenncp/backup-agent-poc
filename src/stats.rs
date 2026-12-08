@@ -121,7 +121,7 @@ impl ReaderStats {
         println!("Total time:                          {total:.2}s");
         println!("Files succeeded / failed:            {completed} / {}", self.failed_files.load(Ordering::Relaxed));
         println!("Files/sec:                           {:.2}", if total > 0.0 { completed as f64 / total } else { 0.0 });
-        println!("Bytes read:                          {:.2} MiB ({chunks_read} chunks)", mib(bytes_read));
+        println!("Bytes read:                          {:.2} MB ({chunks_read} chunks)", mib(bytes_read));
         println!("Reads/sec:                           {:.2}", if total > 0.0 { chunks_read as f64 / total } else { 0.0 });
         println!("Data per read:                       {:.2} KB", per(bytes_read as f64 / 1000.0, chunks_read));
         println!("Waiting for reader slot:             {:.2}s", secs(&self.waiting_reader_slot_ns));
@@ -174,7 +174,7 @@ impl UploaderStats {
         println!("\n================== UPLOADER STATS =================");
         println!("Total time:                          {total:.2}s");
         println!("Uploads succeeded / failed:          {upload_chunks} / {}", self.failed_uploads.load(Ordering::Relaxed));
-        println!("Bytes uploaded:                      {:.2} MiB", mib(bytes_uploaded));
+        println!("Bytes uploaded:                      {:.2} MB", mib(bytes_uploaded));
         println!("Data per upload:                     {:.2} KB", per(bytes_uploaded as f64 / 1000.0, upload_chunks));
         println!("Throughput:                          {:.2} Mbps", if total > 0.0 { bytes_uploaded as f64 * 8.0 / 1e6 / total } else { 0.0 });
         println!("Waiting for upload thread:           {:.2}s", secs(&self.waiting_upload_slot_ns));

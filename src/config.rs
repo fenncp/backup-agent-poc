@@ -7,7 +7,7 @@ pub struct Config {
     pub data_read_size_mb: u64,
     pub reader_threads: usize,
     pub reader_channel_limit: usize,
-    pub number_of_upload_clients: usize,
+    pub uploader_threads: usize,
 
     pub max_memory_used_mb: usize,
     pub bandwidth_limit_mbps: u32,
@@ -27,15 +27,15 @@ impl Config {
             data_read_size_mb: 4,
             reader_threads: 512,
             reader_channel_limit: 16,
-            number_of_upload_clients: 32,
+            uploader_threads: 32,
 
             max_memory_used_mb: 512, // in MB
             bandwidth_limit_mbps: 80, // 10 MBps (80 Mbps)
 
             // Hardcoded
-            directory: "../../test-data/",
+            directory: "../../test-data/512MB",
             sas_url_pool: &[
-                "https://pbdevengg.blob.core.windows.net/devarun/sas-1yr-20260827/blob-001.bin?sp=rcw&st=2026-08-27T14%3A14%3A24Z&se=2027-08-27T14%3A29%3A24Z&spr=https&sv=2021-08-06&sr=b&sig=wDwl7Jdrt%2FOf%2F0P2hkSlXlPq13sspu95sl%2FH8nZHg9c%3D",
+                "https://pbdevengg.blob.core.dd.net/devarun/sas-1yr-20260827/blob-001.bin?sp=rcw&st=2026-08-27T14%3A14%3A24Z&se=2027-08-27T14%3A29%3A24Z&spr=https&sv=2021-08-06&sr=b&sig=wDwl7Jdrt%2FOf%2F0P2hkSlXlPq13sspu95sl%2FH8nZHg9c%3D",
                 "https://pbdevengg.blob.core.windows.net/devarun/sas-1yr-20260827/blob-002.bin?sp=rcw&st=2026-08-27T14%3A14%3A24Z&se=2027-08-27T14%3A29%3A24Z&spr=https&sv=2021-08-06&sr=b&sig=A5flaokIWr5XrKU%2FXMrfuyYiVFYVNtb6LkBIhOymwAw%3D",
                 "https://pbdevengg.blob.core.windows.net/devarun/sas-1yr-20260827/blob-003.bin?sp=rcw&st=2026-08-27T14%3A14%3A24Z&se=2027-08-27T14%3A29%3A24Z&spr=https&sv=2021-08-06&sr=b&sig=gOLUNYWgeOEDZ4W9hr2SdVCOncNWmVkQW6wE3ZxXyro%3D",
                 "https://pbdevengg.blob.core.windows.net/devarun/sas-1yr-20260827/blob-004.bin?sp=rcw&st=2026-08-27T14%3A14%3A24Z&se=2027-08-27T14%3A29%3A24Z&spr=https&sv=2021-08-06&sr=b&sig=XnbWEiKGwKy2uct%2FL3SNUaZwRLDbKubOp4ncpIMt2L0%3D",
