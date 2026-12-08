@@ -97,8 +97,8 @@ fn scan_directory(
     let mut local_files = Vec::new();
     let mut total_files: u64 = 0;
 
-    for entry in fs::read_dir(directory)
-        .inspect_err(|e| eprintln!("Failed to Read Dir: {e}"))? {
+    for entry in fs::read_dir(&directory)
+        .inspect_err(|e| eprintln!("Failed to Read A Dir({:?}): {e}", directory.file_name()))? {
         let entry = entry?;
         let file_type = entry.file_type()?;
 

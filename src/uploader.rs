@@ -2,6 +2,8 @@
 
 use std::time::Duration;
 
+use crate::stats::UploaderStats;
+
 use reqwest::Client;
 use thiserror::Error;
 
@@ -64,6 +66,7 @@ impl Uploader {
         &self,
         sas_url: &str,
         data: Vec<u8>,
+        stats: &UploaderStats,
     ) -> Result<(), UploaderError> {
         // Bytes clones share the buffer, so retries don't copy the chunk
         let data = bytes::Bytes::from(data);
@@ -71,14 +74,16 @@ impl Uploader {
         let mut backoff = Duration::from_millis(1000); // in ms
 
         for attempt in 0..retries {
-            self.limiter.acquire(data.len()).await;
+            stats.record_limiter_wait(self.limiter.acquire(data.len()).await);
 
+            let call_start = Instant::now();
             let response = self.client
                 .put(sas_url)
                 .header("x-ms-blob-type", "BlockBlob")
                 .body(data.clone())
                 .send()
                 .await;
+            stats.record_network_call(call_start.elapsed());
 
             match response {
                 Ok(response) => {
@@ -129,7 +134,8 @@ impl BandwidthLimiter {
         })
     }
 
-    pub async fn acquire(&self, bytes: usize) {
+    // Returns how long it waited (None if it could send right away)
+    pub async fn acquire(&self, bytes: usize) -> Option<Duration> {
         // Calculate how long this payload should take.
         let duration = Duration::from_secs_f64(
             bytes as f64 / self.bytes_per_second
@@ -146,6 +152,10 @@ impl BandwidthLimiter {
         drop(next);
 
         // Wait until the reserved time.
-        tokio::time::sleep_until(scheduled.into()).await;
+        if scheduled <= now {
+            return None;
+        }
+        tokio::time::sleep_until(scheduled).await;
+        Some(now.elapsed())
     }
 }

@@ -108,7 +108,7 @@ async fn read_file_and_upload(path: PathBuf, config: &Config, uploader: Arc<Uplo
 async fn upload_file(data: Vec<u8>, url: &'static str, uploader: Arc<Uploader>) -> Result<(), ReaderError> {
     println!("Uploading bytes to {url}");
 
-    uploader.upload_chunks(url, data).await?;
+    uploader.upload_chunks(url, data, &Default::default()).await?;
 
     Ok(())
 }

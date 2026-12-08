@@ -18,6 +18,17 @@ fn add(counter: &AtomicU64, d: Duration) {
     counter.fetch_add(d.as_nanos() as u64, Ordering::Relaxed);
 }
 
+fn add_wait(time: &AtomicU64, count: &AtomicU64, wait: Option<Duration>) {
+    if let Some(d) = wait {
+        count.fetch_add(1, Ordering::Relaxed);
+        add(time, d);
+    }
+}
+
+fn count(counter: &AtomicU64) -> u64 {
+    counter.load(Ordering::Relaxed)
+}
+
 fn secs(counter: &AtomicU64) -> f64 {
     counter.load(Ordering::Relaxed) as f64 / 1e9
 }
@@ -53,10 +64,15 @@ impl ScannerStats {
         let sending = secs(&self.send_ns) / threads.max(1) as f64;
         let idle = secs(&self.coord_idle_ns);
 
-        println!("Waiting for free thread:              {waiting:.2}s ({:.0}%)", pct(waiting, total));
-        println!("Waiting with no queued directories:   {idle:.2}s ({:.0}%)", pct(idle, total));
-        println!("Waiting for channel (avg/thread):     {sending:.2}s ({:.0}%)", pct(sending, total));
-        println!("Total time:                           {total:.2}s");
+        let working = (total - waiting - idle).max(0.0);
+
+        println!("\nMain loop time (adds up to the total):");
+        println!("  Waiting for free thread:            {waiting:.2}s ({:.0}%)", pct(waiting, total));
+        println!("  Waiting for new directory:          {idle:.2}s ({:.0}%)", pct(idle, total));
+        println!("  Starting scans & collecting files:  {working:.2}s ({:.0}%)", pct(working, total));
+        println!("\nScan threads:");
+        println!("  Waiting for channel (avg/thread):   {sending:.2}s ({:.0}%)", pct(sending, total));
+        println!("\nTotal time:                           {total:.2}s");
 
         println!("===================================================\n");
     }
@@ -74,6 +90,10 @@ pub struct ReaderStats {
     pub memory_wait_ns: AtomicU64,
     // File spawner (single task, so real time)
     pub waiting_reader_slot_ns: AtomicU64,
+    // How many times a wait actually happened (not free right away)
+    pub reader_slot_waits: AtomicU64,
+    pub memory_waits: AtomicU64,
+    pub channel_send_waits: AtomicU64,
 }
 
 impl ReaderStats {
@@ -91,16 +111,17 @@ impl ReaderStats {
         add(&self.total_read_time_ns, duration);
     }
 
-    pub fn record_waiting_reader_slot(&self, duration: Duration) {
-        add(&self.waiting_reader_slot_ns, duration);
+    // The record_*_wait functions take None when there was no wait
+    pub fn record_waiting_reader_slot(&self, wait: Option<Duration>) {
+        add_wait(&self.waiting_reader_slot_ns, &self.reader_slot_waits, wait);
     }
 
-    pub fn record_memory_wait(&self, duration: Duration) {
-        add(&self.memory_wait_ns, duration);
+    pub fn record_memory_wait(&self, wait: Option<Duration>) {
+        add_wait(&self.memory_wait_ns, &self.memory_waits, wait);
     }
 
-    pub fn record_channel_send_wait(&self, duration: Duration) {
-        add(&self.channel_send_wait_ns, duration);
+    pub fn record_channel_send_wait(&self, wait: Option<Duration>) {
+        add_wait(&self.channel_send_wait_ns, &self.channel_send_waits, wait);
     }
 
     pub fn print(&self, total_time: Duration) {
@@ -116,7 +137,7 @@ impl ReaderStats {
         println!("Bytes read:                          {:.2} MB ({chunks_read} chunks)", mib(bytes_read));
         println!("Reads/sec:                           {:.2}", if total > 0.0 { chunks_read as f64 / total } else { 0.0 });
         println!("Data per read:                       {:.2} KB", per(bytes_read as f64 / 1000.0, chunks_read));
-        println!("Waiting for reader slot:             {:.2}s", secs(&self.waiting_reader_slot_ns));
+        println!("Waiting for reader slot:             {:.2}s ({} times)", secs(&self.waiting_reader_slot_ns), count(&self.reader_slot_waits));
 
         // Per chunk averages: total time / number of chunks. Percent is the share of one chunk's total.
         let read = per(secs(&self.total_read_time_ns), chunks_read);
@@ -128,6 +149,9 @@ impl ReaderStats {
         println!("  Read time:                         {read:.3}s ({:.2}%)", share(read));
         println!("  Channel send wait:                 {send:.3}s ({:.2}%)", share(send));
         println!("  Memory wait:                       {memory:.3}s ({:.2}%)", share(memory));
+        println!("\nTimes waited (of {chunks_read} chunks):");
+        println!("  Channel send:                      {}", count(&self.channel_send_waits));
+        println!("  Memory:                            {}", count(&self.memory_waits));
         println!("===================================================\n");
     }
 }
@@ -141,21 +165,33 @@ pub struct UploaderStats {
     pub total_network_call_time_ns: AtomicU64,
     // Main loop waiting for a free upload thread (single task, so real time)
     pub waiting_upload_slot_ns: AtomicU64,
+    pub upload_slot_waits: AtomicU64,
+    // Waiting in the bandwidth limiter before a request is sent (added over all uploads)
+    pub limiter_wait_ns: AtomicU64,
+    pub limiter_waits: AtomicU64,
 }
 
 impl UploaderStats {
-    pub fn record_waiting_upload_slot(&self, duration: Duration) {
-        add(&self.waiting_upload_slot_ns, duration);
+    pub fn record_waiting_upload_slot(&self, wait: Option<Duration>) {
+        add_wait(&self.waiting_upload_slot_ns, &self.upload_slot_waits, wait);
+    }
+
+    pub fn record_limiter_wait(&self, wait: Option<Duration>) {
+        add_wait(&self.limiter_wait_ns, &self.limiter_waits, wait);
+    }
+
+    // Time of the HTTP request only (limiter wait is recorded separately)
+    pub fn record_network_call(&self, duration: Duration) {
+        add(&self.total_network_call_time_ns, duration);
     }
 
     pub fn record_upload_failure(&self) {
         self.failed_uploads.fetch_add(1, Ordering::Relaxed);
     }
 
-    pub fn record_upload(&self, bytes: usize, duration: Duration) {
+    pub fn record_upload(&self, bytes: usize) {
         self.total_bytes_uploaded.fetch_add(bytes as u64, Ordering::Relaxed);
         self.total_upload_chunks.fetch_add(1, Ordering::Relaxed);
-        add(&self.total_network_call_time_ns, duration);
     }
 
     pub fn print(&self, total_time: Duration) {
@@ -169,15 +205,18 @@ impl UploaderStats {
         println!("Bytes uploaded:                      {:.2} MB", mib(bytes_uploaded));
         println!("Data per upload:                     {:.2} KB", per(bytes_uploaded as f64 / 1000.0, upload_chunks));
         println!("Throughput:                          {:.2} Mbps", if total > 0.0 { bytes_uploaded as f64 * 8.0 / 1e6 / total } else { 0.0 });
-        println!("Waiting for upload thread:           {:.2}s", secs(&self.waiting_upload_slot_ns));
+        println!("Waiting for upload thread:           {:.2}s ({} times)", secs(&self.waiting_upload_slot_ns), count(&self.upload_slot_waits));
+        println!("Waiting for bandwidth limit:         {:.2}s ({} times)", secs(&self.limiter_wait_ns), count(&self.limiter_waits));
 
         let slot = per(secs(&self.waiting_upload_slot_ns), upload_chunks);
+        let limiter = per(secs(&self.limiter_wait_ns), upload_chunks);
         let call = per(secs(&self.total_network_call_time_ns), upload_chunks);
-        let chunk_total = slot + call;
+        let chunk_total = slot + limiter + call;
         let share = |t: f64| if chunk_total > 0.0 { t / chunk_total * 100.0 } else { 0.0 };
         println!("\nAverage per chunk ({chunk_total:.3}s total):");
         println!("  Upload thread wait:                {slot:.3}s ({:.2}%)", share(slot));
-        println!("  Upload call time:                  {call:.3}s ({:.2}%)", share(call));
+        println!("  Bandwidth limit wait:              {limiter:.3}s ({:.2}%)", share(limiter));
+        println!("  Network call time:                 {call:.3}s ({:.2}%)", share(call));
         println!("===================================================\n");
     }
 }
