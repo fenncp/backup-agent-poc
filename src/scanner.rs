@@ -22,18 +22,10 @@ pub async fn get_files_list(
     stats: Arc<ScannerStats>,
 ) -> Result<Vec<DirEntry>, ScannerError> {
     let mut files_list = Vec::new();
-    let mut pending_dirs = VecDeque::new();
+    // The root is just the first pending directory; the loop below schedules it
+    let mut pending_dirs = VecDeque::from([PathBuf::from(config.directory)]);
     let mut tasks: JoinSet<io::Result<Vec<DirEntry>>> = JoinSet::new();
     let (tx, mut rx) = mpsc::channel::<PathBuf>(config.scanner_channel_limit);
-
-    // Spawn root directory
-    let root = PathBuf::from(config.directory);
-    let tx_root = tx.clone();
-
-    let stats_clone = Arc::clone(&stats);
-    tasks.spawn_blocking(move || {
-        scan_directory(root, tx_root, stats_clone)
-    });
 
     let (mut waiting_thread, mut waiting_idle) = (Duration::ZERO, Duration::ZERO);
 
@@ -41,8 +33,8 @@ pub async fn get_files_list(
         // Collect available directory messages first, so they can be scheduled right away
         while let Ok(directory) = rx.try_recv() {
             pending_dirs.push_back(directory);
-            stats.record_pending_dirs(pending_dirs.len());
         }
+        stats.record_pending_dirs(pending_dirs.len());
 
         // Schedule pending directories
         while tasks.len() < config.scanner_threads {
@@ -70,9 +62,7 @@ pub async fn get_files_list(
             // New directory discovered
             Some(directory) = rx.recv() => {
                 waited = step.elapsed();
-
                 pending_dirs.push_back(directory);
-                stats.record_pending_dirs(pending_dirs.len());
             }
 
             // Scanning task completed
