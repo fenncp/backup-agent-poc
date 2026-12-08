@@ -25,8 +25,16 @@ use reader as file_reader;
 // use reader_tokio as file_reader;
 
 
+#[cfg(feature = "dhat-heap")]
+#[global_allocator]
+static ALLOC: dhat::Alloc = dhat::Alloc;
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Heap profile is written to dhat-heap.json when main returns
+    #[cfg(feature = "dhat-heap")]
+    let _profiler = dhat::Profiler::new_heap();
+
     let start = Instant::now();
 
     let config = Arc::new(config::Config::new());
