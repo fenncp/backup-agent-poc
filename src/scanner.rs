@@ -79,11 +79,14 @@ pub async fn get_files_list(
             Some(result) = tasks.join_next(), if !tasks.is_empty() => {
                 waited = step.elapsed();
 
-                let discovered_files = result??;
+                let discovered_files = match result {
+                    Ok(Ok(discovered_files)) => discovered_files,
+                    Ok(Err(_)) => vec![], // Dir or File read issue
+                    Err(e) => return Err(e.into()),
+                };
                 files_list.extend(discovered_files);
             }
         }
-
 
         if dirs_waiting {
             waiting_thread += waited;
@@ -105,7 +108,8 @@ fn scan_directory(
     let mut local_files = Vec::new();
     let mut total_files: u64 = 0;
 
-    for entry in fs::read_dir(directory)? {
+    for entry in fs::read_dir(directory)
+        .inspect_err(|e| eprintln!("Failed to Read Dir: {e}"))? {
         let entry = entry?;
         let file_type = entry.file_type()?;
 
@@ -115,7 +119,6 @@ fn scan_directory(
             tx.blocking_send(entry.path())
                 .map_err(|_| io::Error::other("Channel closed"))?;
             stats.record_directory_send(start.elapsed());
-
         } else if file_type.is_file() {
             total_files += 1;
             local_files.push(entry);

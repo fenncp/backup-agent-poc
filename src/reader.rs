@@ -150,11 +150,17 @@ pub async fn read_and_upload(
             }
 
             Some(result) = reader_task.join_next() => {
-                result??;
+                match result {
+                    Ok(_) => (),
+                    Err(e) => return Err(e.into()),
+                };
             }
 
             Some(result) = uploader_tasks.join_next() => {
-                result??;
+                match result {
+                    Ok(_) => (),
+                    Err(e) => return Err(e.into()),
+                };
             }
         }
     }
