@@ -42,7 +42,7 @@ Filters match any part of the test name. You can give several filters and any nu
 ```bash
 B="cargo test --release -- --ignored --test-threads=1"
 
-$B                                    # everything (2100 tests: use rounds, see Cases)
+$B                                    # everything (840 tests: use rounds, see Cases)
 $B r4_t128_c64_u32                            # one case, every scenario
 $B r4_ r8_                    # several cases
 $B t1gb_                              # everything in test-data/1GB (subfolders + whole folder)
@@ -66,16 +66,16 @@ To see a `[BENCH]` summary line for every run, add `--nocapture`. Otherwise the 
 
 ### Cases
 
-There are 60 cases in two groups. Every case starts from `BASE` in `tests.rs` (read 4 MB, reader threads 128, reader channel 64, upload threads 32, scanner threads 512, scanner channel 1) and lists only the settings it changes. Memory is fixed at 512 MB and bandwidth at 40 Mbps for every case.
+There are 24 cases in two groups. Every case starts from `BASE` in `tests.rs` (read 4 MB, reader threads 128, reader channel 64, upload threads 32, scanner threads 512, scanner channel 1) and lists only the settings it changes. Memory is fixed at 512 MB and bandwidth at 100 Mbps for every case.
 
-**1. Reader/uploader grid (54 cases):** every combination of these values, named `r<read MB>_t<threads>_c<channel>_u<uploads>` (e.g. `r4_t128_c64_u32`):
+**1. Reader/uploader grid (18 cases):** every combination of these values, named `r<read MB>_t<threads>_c<channel>_u<uploads>` (e.g. `r4_t128_c64_u32`):
 
 | Setting | Values | Filter |
 |---|---|---|
 | Read size (MB) | 1, 4, 16 | `r1_`, `r4_`, `r16_` |
 | Reader threads | 32, 128, 512 | `_t32_`, `_t128_`, `_t512_` |
-| Reader channel limit | 64, 1024 | `_c64_`, `_c1024_` |
-| Upload threads | 8, 32, 128 | `_u8:`, `_u32:`, `_u128:` |
+| Reader channel limit | 64 | `_c64_` |
+| Upload threads | 32, 128 | `_u32:`, `_u128:` |
 
 **2. Scanner cases (6 cases):** each starts from `BASE` and changes one scanner setting. Compare them with `r4_t128_c64_u32`, which is `BASE` itself (scanner threads 512, channel 1).
 

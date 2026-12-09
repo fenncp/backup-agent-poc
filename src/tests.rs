@@ -50,7 +50,7 @@ const BASE: Case = Case {
     scanner_threads: 512,
     scanner_channel_limit: 1,
     max_memory_used_mb: 512, // same for every case
-    bandwidth_limit_mbps: 40, // same for every case
+    bandwidth_limit_mbps: 100, // same for every case
 };
 
 /// A test-data folder to benchmark against.
@@ -92,66 +92,30 @@ macro_rules! benchmark_case {
 
 benchmarks! {
     cases: {
-        // --- Reader / uploader grid (54 cases) -----------------------------------------
+        // --- Reader / uploader grid (18 cases) -----------------------------------------
         // Name: r<read MB>_t<reader threads>_c<reader channel>_u<upload threads>
-        // read [1, 4, 16] x reader threads [32, 128, 512] x channel [64, 1024] x uploads [8, 32, 128]
+        // read [1, 4, 16] x reader threads [32, 128, 512] x channel [64] x uploads [32, 128]
 
-        r1_t32_c64_u8       { data_read_size_mb: 1,  reader_threads: 32,  reader_channel_limit: 64,   uploader_threads: 8 },
         r1_t32_c64_u32      { data_read_size_mb: 1,  reader_threads: 32,  reader_channel_limit: 64,   uploader_threads: 32 },
         r1_t32_c64_u128     { data_read_size_mb: 1,  reader_threads: 32,  reader_channel_limit: 64,   uploader_threads: 128 },
-        r1_t32_c1024_u8     { data_read_size_mb: 1,  reader_threads: 32,  reader_channel_limit: 1024, uploader_threads: 8 },
-        r1_t32_c1024_u32    { data_read_size_mb: 1,  reader_threads: 32,  reader_channel_limit: 1024, uploader_threads: 32 },
-        r1_t32_c1024_u128   { data_read_size_mb: 1,  reader_threads: 32,  reader_channel_limit: 1024, uploader_threads: 128 },
-        r1_t128_c64_u8      { data_read_size_mb: 1,  reader_threads: 128, reader_channel_limit: 64,   uploader_threads: 8 },
         r1_t128_c64_u32     { data_read_size_mb: 1,  reader_threads: 128, reader_channel_limit: 64,   uploader_threads: 32 },
         r1_t128_c64_u128    { data_read_size_mb: 1,  reader_threads: 128, reader_channel_limit: 64,   uploader_threads: 128 },
-        r1_t128_c1024_u8    { data_read_size_mb: 1,  reader_threads: 128, reader_channel_limit: 1024, uploader_threads: 8 },
-        r1_t128_c1024_u32   { data_read_size_mb: 1,  reader_threads: 128, reader_channel_limit: 1024, uploader_threads: 32 },
-        r1_t128_c1024_u128  { data_read_size_mb: 1,  reader_threads: 128, reader_channel_limit: 1024, uploader_threads: 128 },
-        r1_t512_c64_u8      { data_read_size_mb: 1,  reader_threads: 512, reader_channel_limit: 64,   uploader_threads: 8 },
         r1_t512_c64_u32     { data_read_size_mb: 1,  reader_threads: 512, reader_channel_limit: 64,   uploader_threads: 32 },
         r1_t512_c64_u128    { data_read_size_mb: 1,  reader_threads: 512, reader_channel_limit: 64,   uploader_threads: 128 },
-        r1_t512_c1024_u8    { data_read_size_mb: 1,  reader_threads: 512, reader_channel_limit: 1024, uploader_threads: 8 },
-        r1_t512_c1024_u32   { data_read_size_mb: 1,  reader_threads: 512, reader_channel_limit: 1024, uploader_threads: 32 },
-        r1_t512_c1024_u128  { data_read_size_mb: 1,  reader_threads: 512, reader_channel_limit: 1024, uploader_threads: 128 },
 
-        r4_t32_c64_u8       { data_read_size_mb: 4,  reader_threads: 32,  reader_channel_limit: 64,   uploader_threads: 8 },
         r4_t32_c64_u32      { data_read_size_mb: 4,  reader_threads: 32,  reader_channel_limit: 64,   uploader_threads: 32 },
         r4_t32_c64_u128     { data_read_size_mb: 4,  reader_threads: 32,  reader_channel_limit: 64,   uploader_threads: 128 },
-        r4_t32_c1024_u8     { data_read_size_mb: 4,  reader_threads: 32,  reader_channel_limit: 1024, uploader_threads: 8 },
-        r4_t32_c1024_u32    { data_read_size_mb: 4,  reader_threads: 32,  reader_channel_limit: 1024, uploader_threads: 32 },
-        r4_t32_c1024_u128   { data_read_size_mb: 4,  reader_threads: 32,  reader_channel_limit: 1024, uploader_threads: 128 },
-        r4_t128_c64_u8      { data_read_size_mb: 4,  reader_threads: 128, reader_channel_limit: 64,   uploader_threads: 8 },
         r4_t128_c64_u32     { data_read_size_mb: 4,  reader_threads: 128, reader_channel_limit: 64,   uploader_threads: 32 },
         r4_t128_c64_u128    { data_read_size_mb: 4,  reader_threads: 128, reader_channel_limit: 64,   uploader_threads: 128 },
-        r4_t128_c1024_u8    { data_read_size_mb: 4,  reader_threads: 128, reader_channel_limit: 1024, uploader_threads: 8 },
-        r4_t128_c1024_u32   { data_read_size_mb: 4,  reader_threads: 128, reader_channel_limit: 1024, uploader_threads: 32 },
-        r4_t128_c1024_u128  { data_read_size_mb: 4,  reader_threads: 128, reader_channel_limit: 1024, uploader_threads: 128 },
-        r4_t512_c64_u8      { data_read_size_mb: 4,  reader_threads: 512, reader_channel_limit: 64,   uploader_threads: 8 },
         r4_t512_c64_u32     { data_read_size_mb: 4,  reader_threads: 512, reader_channel_limit: 64,   uploader_threads: 32 },
         r4_t512_c64_u128    { data_read_size_mb: 4,  reader_threads: 512, reader_channel_limit: 64,   uploader_threads: 128 },
-        r4_t512_c1024_u8    { data_read_size_mb: 4,  reader_threads: 512, reader_channel_limit: 1024, uploader_threads: 8 },
-        r4_t512_c1024_u32   { data_read_size_mb: 4,  reader_threads: 512, reader_channel_limit: 1024, uploader_threads: 32 },
-        r4_t512_c1024_u128  { data_read_size_mb: 4,  reader_threads: 512, reader_channel_limit: 1024, uploader_threads: 128 },
 
-        r16_t32_c64_u8      { data_read_size_mb: 16, reader_threads: 32,  reader_channel_limit: 64,   uploader_threads: 8 },
         r16_t32_c64_u32     { data_read_size_mb: 16, reader_threads: 32,  reader_channel_limit: 64,   uploader_threads: 32 },
         r16_t32_c64_u128    { data_read_size_mb: 16, reader_threads: 32,  reader_channel_limit: 64,   uploader_threads: 128 },
-        r16_t32_c1024_u8    { data_read_size_mb: 16, reader_threads: 32,  reader_channel_limit: 1024, uploader_threads: 8 },
-        r16_t32_c1024_u32   { data_read_size_mb: 16, reader_threads: 32,  reader_channel_limit: 1024, uploader_threads: 32 },
-        r16_t32_c1024_u128  { data_read_size_mb: 16, reader_threads: 32,  reader_channel_limit: 1024, uploader_threads: 128 },
-        r16_t128_c64_u8     { data_read_size_mb: 16, reader_threads: 128, reader_channel_limit: 64,   uploader_threads: 8 },
         r16_t128_c64_u32    { data_read_size_mb: 16, reader_threads: 128, reader_channel_limit: 64,   uploader_threads: 32 },
         r16_t128_c64_u128   { data_read_size_mb: 16, reader_threads: 128, reader_channel_limit: 64,   uploader_threads: 128 },
-        r16_t128_c1024_u8   { data_read_size_mb: 16, reader_threads: 128, reader_channel_limit: 1024, uploader_threads: 8 },
-        r16_t128_c1024_u32  { data_read_size_mb: 16, reader_threads: 128, reader_channel_limit: 1024, uploader_threads: 32 },
-        r16_t128_c1024_u128 { data_read_size_mb: 16, reader_threads: 128, reader_channel_limit: 1024, uploader_threads: 128 },
-        r16_t512_c64_u8     { data_read_size_mb: 16, reader_threads: 512, reader_channel_limit: 64,   uploader_threads: 8 },
         r16_t512_c64_u32    { data_read_size_mb: 16, reader_threads: 512, reader_channel_limit: 64,   uploader_threads: 32 },
         r16_t512_c64_u128   { data_read_size_mb: 16, reader_threads: 512, reader_channel_limit: 64,   uploader_threads: 128 },
-        r16_t512_c1024_u8   { data_read_size_mb: 16, reader_threads: 512, reader_channel_limit: 1024, uploader_threads: 8 },
-        r16_t512_c1024_u32  { data_read_size_mb: 16, reader_threads: 512, reader_channel_limit: 1024, uploader_threads: 32 },
-        r16_t512_c1024_u128 { data_read_size_mb: 16, reader_threads: 512, reader_channel_limit: 1024, uploader_threads: 128 },
 
         // --- Scanner (6 cases) ------------------------------------------------------------
         // Start from BASE (same as r4_t128_c64_u32, scanner threads 512, channel 1) and change one setting.
