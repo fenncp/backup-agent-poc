@@ -167,15 +167,24 @@ async fn read_file(
 ) -> Result<(), ReaderError> {
     let read_chunk_size = (config.data_read_size_mb * 1024 * 1024) as usize; // In bytes
 
-    let mut file = tokio::task::spawn_blocking(move || File::open(path)).await??;
+    let (mut file, file_size) = tokio::task::spawn_blocking(move || {
+        let file = File::open(path)?;
+        let size = file.metadata()?.len() as usize;
+        Ok::<_, io::Error>((file, size))
+    })
+    .await??;
 
-    loop {
-        // Wait until there is memory for one more chunk (permit is released after upload)
-        let (memory_permit, waited) = acquire(&memory, read_chunk_size as u32).await;
+    // Read only the file's size, so small files don't reserve a whole chunk or do an extra empty read
+    let mut remaining = file_size;
+    while remaining > 0 {
+        let size = remaining.min(read_chunk_size);
+
+        // Wait until there is memory for this chunk (permit is released after upload)
+        let (memory_permit, waited) = acquire(&memory, size as u32).await;
         stats.record_memory_wait(waited);
         let (returned_file, buffer, read_duration) = tokio::task::spawn_blocking(move || {
             let read_start = Instant::now();
-            let mut buffer = vec![0u8; read_chunk_size];
+            let mut buffer = vec![0u8; size];
             let mut filled = 0;
             while filled < buffer.len() {
                 let n = file.read(&mut buffer[filled..])?;
@@ -191,9 +200,11 @@ async fn read_file(
         file = returned_file;
         let bytes_read = buffer.len();
 
+        // File got shorter since it was opened
         if bytes_read == 0 {
             break;
         }
+        remaining -= bytes_read;
         stats.record_read(bytes_read, read_duration);
 
         let waited = match tx.try_send((buffer, memory_permit)) {
@@ -389,6 +400,25 @@ mod tests {
         r.result.unwrap();
         assert_eq!(server.requests(), 12);
         assert!(r.reader.memory_waits.load(Ordering::Relaxed) > 0, "should have waited for memory");
+    }
+
+    // Small files reserve only their own size: 4 MB chunks with a 1 MB memory limit must still finish
+    #[tokio::test]
+    async fn small_files_reserve_only_their_size() {
+        let server = start_server(&[201]).await;
+        let dir = TempDir::new();
+        for i in 0..20 {
+            dir.file(&format!("f{i}"), 512);
+        }
+        let mut config = test_config(dir.path(), server.url);
+        config.data_read_size_mb = 4;
+        config.max_memory_used_mb = 1;
+
+        let r = run(dir.entries(), config).await;
+        r.result.unwrap();
+        assert_eq!(server.requests(), 20);
+        assert_eq!(r.reader.total_chunks_read.load(Ordering::Relaxed), 20);
+        assert_eq!(r.reader.memory_waits.load(Ordering::Relaxed), 0); // 20 x 512 B fits easily
     }
 
     // One reader, one uploader, channel of one: the smallest setup must not deadlock
