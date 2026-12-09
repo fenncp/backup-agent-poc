@@ -99,7 +99,8 @@ impl Uploader {
                     }
                 }
                 Err(e) => {
-                    eprintln!("Network Error {}", e);
+                    // Drop the SAS URL (it contains the signature) before printing
+                    eprintln!("Network Error: {}", describe(&e.without_url()));
                     // if !e.is_connect() && !e.is_timeout() {
                     //     return Err(e.into());
                     // }
