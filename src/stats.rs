@@ -79,7 +79,7 @@ impl ScannerStats {
         println!("  Starting scans & collecting files:  {working:.2}s ({:.0}%)", pct(working, total));
         println!("\nScan threads:");
         println!("  Waiting for directory channel:      {sending:.2}s ({:.0}%)", pct(sending, total));
-        println!("  Waiting for files channel:          {files_sending:.2}s ({:.0}%)  (readers too slow)", pct(files_sending, total));
+        println!("  Waiting for files channel:          {files_sending:.2}s ({:.0}%)", pct(files_sending, total));
         println!("\nTotal time:                           {total:.2}s");
 
         println!("===================================================\n");
@@ -152,7 +152,7 @@ impl ReaderStats {
         println!("Bytes read:                          {:.2} MB ({chunks_read} chunks)", mib(bytes_read));
         println!("Reads/sec:                           {:.2}", if total > 0.0 { chunks_read as f64 / total } else { 0.0 });
         println!("Data per read:                       {:.2} KB", per(bytes_read as f64 / 1000.0, chunks_read));
-        println!("Waiting for files:                   {:.2}s ({} times)  (scanner too slow)", secs(&self.files_recv_wait_ns), count(&self.files_recv_waits));
+        println!("Waiting for files:                   {:.2}s ({} times)", secs(&self.files_recv_wait_ns), count(&self.files_recv_waits));
         println!("Waiting for reader slot:             {:.2}s ({} times)", secs(&self.waiting_reader_slot_ns), count(&self.reader_slot_waits));
 
         // Per chunk averages: total time / number of chunks. Percent is the share of one chunk's total.
@@ -163,7 +163,7 @@ impl ReaderStats {
         let share = |t: f64| if chunk_total > 0.0 { t / chunk_total * 100.0 } else { 0.0 };
         println!("\nAverage per chunk ({chunk_total:.3}s total):");
         println!("  Read time:                         {read:.3}s ({:.2}%)", share(read));
-        println!("  Channel send wait:                 {send:.3}s ({:.2}%)  (uploaders too slow)", share(send));
+        println!("  Channel send wait:                 {send:.3}s ({:.2}%)", share(send));
         println!("  Memory wait:                       {memory:.3}s ({:.2}%)", share(memory));
         println!("\nTimes waited (of {chunks_read} chunks):");
         println!("  Channel send:                      {}", count(&self.channel_send_waits));
@@ -228,7 +228,7 @@ impl UploaderStats {
         println!("Bytes uploaded:                      {:.2} MB", mib(bytes_uploaded));
         println!("Data per upload:                     {:.2} KB", per(bytes_uploaded as f64 / 1000.0, upload_chunks));
         println!("Throughput:                          {:.2} Mbps", if total > 0.0 { bytes_uploaded as f64 * 8.0 / 1e6 / total } else { 0.0 });
-        println!("Waiting for chunks:                  {:.2}s ({} times)  (readers too slow)", secs(&self.chunks_recv_wait_ns), count(&self.chunks_recv_waits));
+        println!("Waiting for chunks:                  {:.2}s ({} times)", secs(&self.chunks_recv_wait_ns), count(&self.chunks_recv_waits));
         println!("Waiting for upload thread:           {:.2}s ({} times)", secs(&self.waiting_upload_slot_ns), count(&self.upload_slot_waits));
         println!("Waiting for bandwidth limit:         {:.2}s ({} times)", secs(&self.limiter_wait_ns), count(&self.limiter_waits));
 
