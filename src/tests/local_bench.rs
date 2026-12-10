@@ -119,7 +119,7 @@ fn run_once(config: Arc<Config>) -> Result<Run, String> {
     Ok(Run {
         secs,
         files: stats.scanner.total_files.load(Ordering::Relaxed),
-        dirs: stats.scanner.directories_sent.load(Ordering::Relaxed),
+        dirs: stats.scanner.directories_found.load(Ordering::Relaxed),
         bytes: stats.uploader.total_bytes_uploaded.load(Ordering::Relaxed),
     })
 }

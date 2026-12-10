@@ -46,6 +46,18 @@ pub async fn send<T>(tx: &Sender<T>, item: T) -> Result<Option<Duration>, SendEr
     }
 }
 
+// Same as send, for blocking threads
+pub fn blocking_send<T>(tx: &Sender<T>, item: T) -> Result<Option<Duration>, SendError<T>> {
+    match tx.try_send(item) {
+        Ok(()) => Ok(None),
+        Err(e) => {
+            let start = Instant::now();
+            tx.blocking_send(e.into_inner())?;
+            Ok(Some(start.elapsed()))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,5 +126,20 @@ mod tests {
         let (tx, rx) = mpsc::channel(1);
         drop(rx);
         assert!(send(&tx, 1).await.is_err());
+    }
+
+    #[test]
+    fn blocking_send_waits_only_when_the_channel_is_full() {
+        let (tx, mut rx) = mpsc::channel(1);
+        assert!(blocking_send(&tx, 1).unwrap().is_none());
+
+        let drain = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            rx.blocking_recv();
+            rx
+        });
+        let waited = blocking_send(&tx, 2).unwrap();
+        assert!(waited.expect("should have waited") >= Duration::from_millis(40));
+        drain.join().unwrap();
     }
 }

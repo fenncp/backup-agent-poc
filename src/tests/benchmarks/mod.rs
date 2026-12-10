@@ -119,10 +119,10 @@ benchmarks! {
         st8    { scanner_threads: 8 },
         st32   { scanner_threads: 32 },
         st128  { scanner_threads: 128 },
-
         sc8    { scanner_channel_limit: 8 },
         sc64   { scanner_channel_limit: 64 },
         sc256  { scanner_channel_limit: 256 },
+
     },
 
     // Name: t<parent folder>_<file size>, plus t<parent folder>_all for the whole parent folder.

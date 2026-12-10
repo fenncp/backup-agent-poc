@@ -8,6 +8,8 @@ use tokio::sync::{
 use config::Config;
 use stats::Stats;
 
+use crate::uploader::Uploader;
+
 mod config;
 mod helpers;
 mod reader;
@@ -39,8 +41,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let total = start.elapsed();
     stats.print(total, config.scanner_threads);
-    println!("Total Time: {total:?}");
 
+    println!("Total Time: {total:?}");
     Ok(())
 }
 
@@ -57,16 +59,15 @@ async fn run_backup(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let ((files_tx, files_rx), (chunks_tx, chunks_rx)) = create_channels(&config);
 
-    let uploader = Arc::new(uploader::Uploader::new(config.uploader_threads, config.bandwidth_limit_mbps)?);
+    let uploader_client = Arc::new(Uploader::new(config.uploader_threads, config.bandwidth_limit_mbps)?);
     // Memory limit: 1 permit = 1 B
-    let memory = Arc::new(Semaphore::new(config.max_memory_used_mb * 1024 * 1024));
+    let memory_limit = Arc::new(Semaphore::new(config.max_memory_used_mb * 1024 * 1024));
 
-    let (scanned, read, uploaded) = tokio::join!(
+    let (_, read, uploaded) = tokio::join!(
         scanner::scan_files(config.clone(), files_tx, stats.scanner),
-        reader::read_files(files_rx, chunks_tx, config.clone(), memory, stats.reader),
-        uploader::upload_files(chunks_rx, config, uploader, stats.uploader),
+        reader::read_files(files_rx, chunks_tx, config.clone(), memory_limit, stats.reader),
+        uploader::upload_files(chunks_rx, config, uploader_client, stats.uploader),
     );
-    scanned?;
     read?;
     uploaded?;
     Ok(())

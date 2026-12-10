@@ -19,17 +19,16 @@ impl Stats {
 
 #[derive(Default)]
 pub struct ScannerStats {
-    pub directories_sent: AtomicU64,
+    pub directories_found: AtomicU64,
     pub total_files: AtomicU64,
-
-    // Scan threads: time spent scanning and waiting for channel room (added over all threads)
-    pub send_ns: AtomicU64,
-    // Time spent sending files to the readers (added over all threads)
-    pub files_send_ns: AtomicU64,
-
-    // Coordinator loop (single thread, so these add up to the real total time)
-    pub coord_waiting_ns: AtomicU64,
-    pub coord_idle_ns: AtomicU64,
+    // The loop in scan_files (single task, so real time)
+    pub free_thread_wait_ns: AtomicU64,
+    pub free_thread_waits: AtomicU64,
+    // Added over all scan threads
+    pub directory_send_wait_ns: AtomicU64,
+    pub directory_send_waits: AtomicU64,
+    pub files_send_wait_ns: AtomicU64,
+    pub files_send_waits: AtomicU64,
 }
 
 fn add(counter: &AtomicU64, d: Duration) {
@@ -52,50 +51,48 @@ fn secs(counter: &AtomicU64) -> f64 {
 }
 
 impl ScannerStats {
-    pub fn record_directory_send(&self, wait: Duration) {
-        self.directories_sent.fetch_add(1, Ordering::Relaxed);
-        add(&self.send_ns, wait);
+    pub fn record_directory_found(&self) {
+        self.directories_found.fetch_add(1, Ordering::Relaxed);
+    }
+
+    // Directories had to wait because every scan thread was busy
+    pub fn record_free_thread_wait(&self, wait: Option<Duration>) {
+        add_wait(&self.free_thread_wait_ns, &self.free_thread_waits, wait);
+    }
+
+    pub fn record_directory_send_wait(&self, wait: Option<Duration>) {
+        add_wait(&self.directory_send_wait_ns, &self.directory_send_waits, wait);
     }
 
     // Counts the file as found once it has been sent to the readers
-    pub fn record_file_send(&self, wait: Duration) {
+    pub fn record_file_sent(&self, wait: Option<Duration>) {
         self.total_files.fetch_add(1, Ordering::Relaxed);
-        add(&self.files_send_ns, wait);
+        add_wait(&self.files_send_wait_ns, &self.files_send_waits, wait);
     }
 
-    pub fn record_coordinator(&self, waiting: Duration, idle: Duration) {
-        add(&self.coord_waiting_ns, waiting);
-        add(&self.coord_idle_ns, idle);
-    }
-
-    pub fn print(&self, total_time: Duration, threads: usize) {
+    pub fn print(&self, total_time: Duration, scan_threads: usize) {
         let total = total_time.as_secs_f64();
-        let pct = |t: f64, of: f64| if of > 0.0 { t / of * 100.0 } else { 0.0 };
+        let pct = |t: f64| if total > 0.0 { t / total * 100.0 } else { 0.0 };
+        let per_thread = |counter: &AtomicU64| secs(counter) / scan_threads.max(1) as f64;
 
-        let sent = self.directories_sent.load(Ordering::Relaxed);
-        let files = self.total_files.load(Ordering::Relaxed);
+        let files = count(&self.total_files);
+        let free_thread_wait = secs(&self.free_thread_wait_ns);
+        let directory_send_wait = per_thread(&self.directory_send_wait_ns);
+        let files_send_wait = per_thread(&self.files_send_wait_ns);
 
         println!("\n================== SCANNER STATS ==================");
-        println!("Directories found:                    {sent}");
+        println!("Directories found:                    {}", count(&self.directories_found));
         println!("Files found:                          {files}");
         println!("Files/sec:                            {:.2}", if total > 0.0 { files as f64 / total } else { 0.0 });
 
-        let waiting = secs(&self.coord_waiting_ns);
-        let sending = secs(&self.send_ns) / threads.max(1) as f64;
-        let files_sending = secs(&self.files_send_ns) / threads.max(1) as f64;
-        let idle = secs(&self.coord_idle_ns);
+        println!("\nMain loop:");
+        println!("  Waiting for a free thread:          {free_thread_wait:.2}s ({:.0}%, {} times)", pct(free_thread_wait), count(&self.free_thread_waits));
 
-        let working = (total - waiting - idle).max(0.0);
+        println!("\nScan threads (average per thread):");
+        println!("  Waiting to send directories:        {directory_send_wait:.2}s ({:.0}%, {} times)", pct(directory_send_wait), count(&self.directory_send_waits));
+        println!("  Waiting to send files:              {files_send_wait:.2}s ({:.0}%, {} times)  (readers too slow)", pct(files_send_wait), count(&self.files_send_waits));
 
-        println!("\nMain loop time (adds up to the total):");
-        println!("  Waiting for free thread:            {waiting:.2}s ({:.0}%)", pct(waiting, total));
-        println!("  Waiting for new directory:          {idle:.2}s ({:.0}%)", pct(idle, total));
-        println!("  Starting scans & collecting files:  {working:.2}s ({:.0}%)", pct(working, total));
-        println!("\nScan threads:");
-        println!("  Waiting for directory channel:      {sending:.2}s ({:.0}%)", pct(sending, total));
-        println!("  Waiting for files channel:          {files_sending:.2}s ({:.0}%)", pct(files_sending, total));
         println!("\nTotal time:                           {total:.2}s");
-
         println!("===================================================\n");
     }
 }
@@ -349,9 +346,10 @@ mod tests {
     #[test]
     fn printing_filled_stats_does_not_panic() {
         let scanner = ScannerStats::default();
-        scanner.record_directory_send(Duration::from_secs(1));
-        scanner.record_file_send(Duration::from_secs(1));
-        scanner.record_coordinator(Duration::from_secs(5), Duration::from_secs(5)); // more than the total
+        scanner.record_directory_found();
+        scanner.record_file_sent(Some(Duration::from_secs(1)));
+        scanner.record_directory_send_wait(None);
+        scanner.record_free_thread_wait(Some(Duration::from_secs(5))); // more than the total
         scanner.print(Duration::from_secs(1), 4);
     }
 }
