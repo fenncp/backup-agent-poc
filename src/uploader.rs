@@ -2,12 +2,16 @@
 
 use std::time::Duration;
 
-use crate::stats::UploaderStats;
+use crate::{config::Config, helpers::{acquire, receive}, stats::UploaderStats, Chunk};
 
 use reqwest::Client;
 use thiserror::Error;
 
-use tokio::{sync::Mutex, time::{Instant, sleep}};
+use tokio::{
+    sync::{mpsc::Receiver, Mutex, Semaphore},
+    task::{JoinError, JoinSet},
+    time::{Instant, sleep},
+};
 
 use std::{
     sync::Arc,
@@ -41,6 +45,49 @@ fn describe(e: &reqwest::Error) -> String {
     msg
 }
 
+
+// Uploads every chunk from `rx`, up to `uploader_threads` at a time. Returns when `rx` is closed and all uploads are done.
+pub async fn upload_files(
+    mut rx: Receiver<Chunk>,
+    config: Arc<Config>,
+    uploader: Arc<Uploader>,
+    stats: Arc<UploaderStats>,
+) -> Result<(), JoinError> {
+    let upload_slots = Arc::new(Semaphore::new(config.uploader_threads));
+    let mut upload_tasks: JoinSet<()> = JoinSet::new();
+
+    loop {
+        let (chunk, waited) = receive(&mut rx).await;
+        stats.record_chunks_recv_wait(waited);
+        let Some(Chunk { data, memory_permit, .. }) = chunk else { break };
+
+        let (permit, waited) = acquire(&upload_slots, 1).await;
+        stats.record_waiting_upload_slot(waited);
+
+        let url = config.sas_url_pool[rand::random_range(0..config.sas_url_pool.len())];
+        let uploader = Arc::clone(&uploader);
+        let stats = Arc::clone(&stats);
+
+        upload_tasks.spawn(async move {
+            let _permit = permit;
+            let _memory_permit = memory_permit; // Released after the upload
+            let bytes = data.len();
+            // A failed upload is counted, not fatal
+            match uploader.upload_chunks(url, data, &stats).await {
+                Ok(()) => stats.record_upload(bytes),
+                Err(e) => {
+                    stats.record_upload_failure();
+                    println!("Upload File Error: {e}");
+                }
+            }
+        });
+    }
+
+    while let Some(result) = upload_tasks.join_next().await {
+        result?;
+    }
+    Ok(())
+}
 
 pub struct Uploader {
     client: Client,
@@ -160,6 +207,7 @@ impl BandwidthLimiter {
         Some(now.elapsed())
     }
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;

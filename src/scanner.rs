@@ -1,12 +1,13 @@
 
 use std::{
-    collections::VecDeque, fs::{self, DirEntry}, io, path::PathBuf, sync::Arc, time::{Duration, Instant},
+    collections::VecDeque, fs, io, path::PathBuf, sync::Arc, time::{Duration, Instant},
 };
 use thiserror::Error;
 use tokio::{
     sync::mpsc::{self, Sender}, task::{JoinError, JoinSet},
 };
-use crate::{config::Config, stats::ScannerStats};
+use crate::{config::Config, stats::ScannerStats, FileJob};
+
 
 #[derive(Debug, Error)]
 pub enum ScannerError {
@@ -17,21 +18,22 @@ pub enum ScannerError {
     TokioError(#[from] JoinError),
 }
 
-pub async fn get_files_list(
+// Sends each file to `files_tx` as soon as it is found. The channel closes when the scan ends.
+pub async fn scan_files(
     config: Arc<Config>,
     stats: Arc<ScannerStats>,
-) -> Result<Vec<DirEntry>, ScannerError> {
-    let mut files_list = Vec::new();
+    files_tx: Sender<FileJob>,
+) -> Result<(), ScannerError> {
     // The root is just the first pending directory; the loop below schedules it
     let mut pending_dirs = VecDeque::from([PathBuf::from(config.directory)]);
-    let mut tasks: JoinSet<io::Result<Vec<DirEntry>>> = JoinSet::new();
-    let (tx, mut rx) = mpsc::channel::<PathBuf>(config.scanner_channel_limit);
+    let mut tasks: JoinSet<io::Result<()>> = JoinSet::new();
+    let (scanner_tx, mut scanner_rx) = mpsc::channel::<PathBuf>(config.scanner_channel_limit);
 
     let (mut waiting_thread, mut waiting_idle) = (Duration::ZERO, Duration::ZERO);
 
     loop {
         // Collect available directory messages first, so they can be scheduled right away
-        while let Ok(directory) = rx.try_recv() {
+        while let Ok(directory) = scanner_rx.try_recv() {
             pending_dirs.push_back(directory);
         }
 
@@ -40,10 +42,11 @@ pub async fn get_files_list(
             let Some(directory) = pending_dirs.pop_back() else {
                 break;
             };
-            let tx = tx.clone();
+            let scanner_tx = scanner_tx.clone();
+            let files_tx = files_tx.clone();
             let stats_clone = Arc::clone(&stats);
             tasks.spawn_blocking(move || {
-                scan_directory(directory, tx, stats_clone)
+                scan_directory(directory, scanner_tx, files_tx, stats_clone)
             });
         }
 
@@ -59,7 +62,7 @@ pub async fn get_files_list(
 
         tokio::select! {
             // New directory discovered
-            Some(directory) = rx.recv() => {
+            Some(directory) = scanner_rx.recv() => {
                 waited = step.elapsed();
                 pending_dirs.push_back(directory);
             }
@@ -68,12 +71,10 @@ pub async fn get_files_list(
             Some(result) = tasks.join_next(), if !tasks.is_empty() => {
                 waited = step.elapsed();
 
-                let discovered_files = match result {
-                    Ok(Ok(discovered_files)) => discovered_files,
-                    Ok(Err(_)) => vec![], // Dir or File read issue
-                    Err(e) => return Err(e.into()),
-                };
-                files_list.extend(discovered_files);
+                // A directory that can't be read (Ok(Err)) is skipped
+                if let Err(e) = result {
+                    return Err(e.into());
+                }
             }
         }
 
@@ -85,16 +86,16 @@ pub async fn get_files_list(
     }
     stats.record_coordinator(waiting_thread, waiting_idle);
 
-    Ok(files_list)
+    Ok(())
 }
 
 // Synchronous function, runs on a blocking thread
 fn scan_directory(
     directory: PathBuf,
-    tx: Sender<PathBuf>,
+    scanner_tx: Sender<PathBuf>,
+    files_tx: Sender<FileJob>,
     stats: Arc<ScannerStats>,
-) -> io::Result<Vec<DirEntry>> {
-    let mut local_files = Vec::new();
+) -> io::Result<()> {
     let mut total_files: u64 = 0;
 
     for entry in fs::read_dir(&directory)
@@ -105,17 +106,22 @@ fn scan_directory(
         if file_type.is_dir() {
             let start = Instant::now();
             // Blocking send from a blocking thread
-            tx.blocking_send(entry.path())
+            scanner_tx.blocking_send(entry.path())
                 .map_err(|_| io::Error::other("Channel closed"))?;
             stats.record_directory_send(start.elapsed());
         } else if file_type.is_file() {
             total_files += 1;
-            local_files.push(entry);
+            let job = FileJob { path: entry.path().into(), size: entry.metadata()?.len() };
+            let start = Instant::now();
+            files_tx
+                .blocking_send(job)
+                .map_err(|_| io::Error::other("Files channel closed"))?;
+            stats.record_file_send(start.elapsed());
         }
     }
     stats.record_directory_scan(total_files);
 
-    Ok(local_files)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -124,7 +130,27 @@ mod tests {
     use crate::test_support::{TempDir, test_config};
     use std::{collections::BTreeSet, sync::atomic::Ordering};
 
-    async fn scan(dir: &TempDir, threads: usize, channel: usize) -> (Vec<DirEntry>, Arc<ScannerStats>) {
+    // Collects every file into a list
+    async fn get_files_list(
+        config: Arc<Config>,
+        stats: Arc<ScannerStats>,
+    ) -> Result<Vec<FileJob>, ScannerError> {
+        let (files_tx, mut files_rx) = mpsc::channel::<FileJob>(config.files_channel_limit);
+
+        let collect = async {
+            let mut files_list = Vec::new();
+            while let Some(file) = files_rx.recv().await {
+                files_list.push(file);
+            }
+            files_list
+        };
+
+        let (result, files_list) = tokio::join!(scan_files(config, stats, files_tx), collect);
+        result?;
+        Ok(files_list)
+    }
+
+    async fn scan(dir: &TempDir, threads: usize, channel: usize) -> (Vec<FileJob>, Arc<ScannerStats>) {
         let mut config = test_config(dir.path(), "http://unused");
         config.scanner_threads = threads;
         config.scanner_channel_limit = channel;
@@ -140,8 +166,8 @@ mod tests {
         (files, stats)
     }
 
-    fn names(files: &[DirEntry]) -> BTreeSet<String> {
-        files.iter().map(|f| f.file_name().to_string_lossy().into_owned()).collect()
+    fn names(files: &[FileJob]) -> BTreeSet<String> {
+        files.iter().map(|f| f.path.file_name().unwrap().to_string_lossy().into_owned()).collect()
     }
 
     #[tokio::test]

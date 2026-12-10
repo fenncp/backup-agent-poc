@@ -15,19 +15,23 @@ The program takes no command-line arguments. All settings are in `Config::new()`
 | `directory` | Folder to back up, relative to the crate root |
 | `scanner_threads` | Maximum concurrent directory scans |
 | `scanner_channel_limit` | Capacity of the scanner's directory channel |
+| `files_channel_limit` | Capacity of the channel between the scanner and the readers |
 | `data_read_size_mb` | Chunk size for reads and uploads |
 | `reader_threads` | Maximum files read at once |
-| `reader_channel_limit` | Capacity of the channel between readers and the uploader |
+| `reader_channel_limit` | Capacity of the channel between the readers and the processor |
+| `processed_channel_limit` | Capacity of the channel between the processor and the uploaders |
 | `uploader_threads` | Maximum concurrent uploads (and idle HTTP connections kept) |
 | `max_memory_used_mb` | Limit on chunk memory held by readers, the channel and uploads |
 | `bandwidth_limit_mbps` | Upload speed cap in megabits per second |
 
 ## Pipeline
 
-1. **Scan** (`src/scanner.rs`): a parallel directory walk using `spawn_blocking` tasks, up to `scanner_threads` at a time. It returns the list of files.
-2. **Read + upload** (`src/reader.rs`, `src/uploader.rs`): one task per file, with at most `reader_threads` running at once. Each task reads the file in `data_read_size_mb` chunks, within the memory limit, and uploads every chunk to a random SAS URL, within the bandwidth cap.
+Four stages run at the same time, joined by bounded channels (`run_pipeline` in `src/main.rs`). Each stage ends when the channel before it closes.
 
-Alternative scanners are in `src/variants/`. To try one, change the `use ... as file_scanner;` alias in `src/main.rs`.
+1. **Scan** (`src/scanner.rs`): a parallel directory walk using `spawn_blocking` tasks, up to `scanner_threads` at a time. It sends each file to the readers as it is found.
+2. **Read** (`src/reader.rs`): one task per file, with at most `reader_threads` running at once. Each task reads the file in `data_read_size_mb` chunks, within the memory limit, and sends them on.
+3. **Process** (`src/main.rs`): does nothing yet. It passes each chunk on.
+4. **Upload** (`src/uploader.rs`): one task per chunk, with at most `uploader_threads` running at once. Each uploads to a random SAS URL, within the bandwidth cap.
 
 ## Benchmarks
 
@@ -122,10 +126,8 @@ Each run adds a row to `data/bench_results.csv`. Runs that fail are recorded too
 | `iteration` | Run number within `BENCH_ITERATIONS` |
 | `status`, `error` | `ok` or `error`, and the error message |
 | `files`, `total_bytes` | Size of the workload |
-| `scan_secs` | Time to scan the directory tree |
-| `read_upload_secs` | Time to read and upload all chunks |
-| `total_secs` | Scan time plus read/upload time |
-| `mbps`, `files_per_sec` | Read/upload throughput in megabits per second, and files per second (scan time not included) |
+| `total_secs` | Time for the whole pipeline (scan, read and upload overlap) |
+| `mbps`, `files_per_sec` | Throughput in megabits per second, and files per second |
 
 If the CSV columns change in a future version, the existing file is renamed to `bench_results.old-<timestamp>.csv` so the two layouts don't get mixed.
 

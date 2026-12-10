@@ -1,14 +1,16 @@
-use std::{sync::Arc, time::Instant};
+use std::{path::Path, sync::Arc, time::Instant};
 
-// Experiments
-#[path = "variants/scanner_fs_tokio.rs"]
-mod scanner_fs_tokio;
-#[path = "variants/scanner_simple.rs"]
-mod scanner_simple;
-#[path = "variants/reader_tokio.rs"]
-mod reader_tokio;
+use tokio::sync::{
+    mpsc::{self, Receiver, Sender},
+    OwnedSemaphorePermit, Semaphore,
+};
+
+use reader::read_files;
+use scanner::scan_files;
+use uploader::{upload_files, Uploader};
 
 mod config;
+mod helpers;
 mod stats;
 mod scanner;
 mod uploader;
@@ -19,13 +21,6 @@ mod tests;
 
 #[cfg(test)]
 mod test_support;
-
-// use scanner_simple as file_scanner;
-// use scanner_fs_tokio as file_scanner;
-use scanner as file_scanner;
-
-use reader as file_reader;
-// use reader_tokio as file_reader;
 
 
 #[cfg(feature = "dhat-heap")]
@@ -41,37 +36,75 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let start = Instant::now();
 
     let config = Arc::new(config::Config::new());
-    
-    // SCANNING FILES
     let scanner_stats = Arc::new(stats::ScannerStats::default());
-    let scan_start = Instant::now();
-    let files_list = match file_scanner::get_files_list(Arc::clone(&config), Arc::clone(&scanner_stats)).await {
-        Ok(files) => files,
-        Err(e) => {
-            eprintln!("Error Scanning Files list {}", e.to_string());
-            std::process::exit(1);
-        }
-    };
-
-    scanner_stats.print(scan_start.elapsed(), config.scanner_threads);
-
-    // READING AND CHUNKING
-
     let reader_stats = Arc::new(stats::ReaderStats::default());
     let uploader_stats = Arc::new(stats::UploaderStats::default());
-    let read_start = Instant::now();
-    match file_reader::read_and_upload(files_list, config, Arc::clone(&reader_stats), Arc::clone(&uploader_stats)).await {
-        Ok(files) => files,
-        Err(e) => {
-            eprintln!("Error Reading/Uploading Files list {}", e.to_string());
-            std::process::exit(1);
-        }
-    };
 
-    reader_stats.print(read_start.elapsed());
-    uploader_stats.print(read_start.elapsed());
+    if let Err(e) = run_pipeline(
+        Arc::clone(&config),
+        Arc::clone(&scanner_stats),
+        Arc::clone(&reader_stats),
+        Arc::clone(&uploader_stats),
+    )
+    .await
+    {
+        eprintln!("Pipeline Error: {e}");
+        std::process::exit(1);
+    }
+
+    // The stages overlap, so each one is measured over the whole run
+    scanner_stats.print(start.elapsed(), config.scanner_threads);
+    reader_stats.print(start.elapsed());
+    uploader_stats.print(start.elapsed());
 
     println!("Total Time: {:?}", start.elapsed());
 
+    Ok(())
+}
+
+pub struct FileJob {
+    pub path: Arc<Path>,
+    pub size: u64,
+}
+
+pub struct Chunk {
+    pub path: Arc<Path>,
+    pub data: Vec<u8>,
+    pub memory_permit: OwnedSemaphorePermit,
+}
+
+// No Process done for now
+async fn process_chunks(mut rx: Receiver<Chunk>, tx: Sender<Chunk>) {
+    while let Some(chunk) = rx.recv().await {
+        // Do processing on chunk
+        if tx.send(chunk).await.is_err() {
+            break;
+        }
+    }
+}
+
+async fn run_pipeline(
+    config: Arc<config::Config>,
+    scanner_stats: Arc<stats::ScannerStats>,
+    reader_stats: Arc<stats::ReaderStats>,
+    uploader_stats: Arc<stats::UploaderStats>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (files_tx, files_rx) = mpsc::channel(config.files_channel_limit);
+    let (chunks_tx, chunks_rx) = mpsc::channel(config.reader_channel_limit);
+    let (processed_tx, processed_rx) = mpsc::channel(config.processed_channel_limit);
+
+    let uploader = Arc::new(Uploader::new(config.uploader_threads, config.bandwidth_limit_mbps)?);
+    // Memory limit: 1 permit = 1 B
+    let memory = Arc::new(Semaphore::new(config.max_memory_used_mb * 1024 * 1024));
+
+    let (scanned, read, _, uploaded) = tokio::join!(
+        scan_files(Arc::clone(&config), scanner_stats, files_tx),
+        read_files(files_rx, chunks_tx, Arc::clone(&config), memory, reader_stats),
+        process_chunks(chunks_rx, processed_tx),
+        upload_files(processed_rx, config, uploader, uploader_stats),
+    );
+    scanned?;
+    read?;
+    uploaded?;
     Ok(())
 }

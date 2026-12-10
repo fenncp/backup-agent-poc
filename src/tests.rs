@@ -16,11 +16,15 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{BufRead, BufReader, Write},
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{atomic::Ordering, Arc, Mutex},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use crate::{config::Config, file_reader, scanner};
+use crate::{
+    config::Config,
+    run_pipeline,
+    stats::{ScannerStats, UploaderStats},
+};
 
 // ============================================================================
 // Cases
@@ -192,28 +196,22 @@ const RESULTS_FILE: &str = "data/bench_results.csv";
 /// Runs benchmarks one at a time, even without `--test-threads=1`.
 static BENCHMARK_LOCK: Mutex<()> = Mutex::new(());
 
-/// What one run measured.
+/// What one run measured. Scan, read and upload overlap, so there is one total time.
 #[derive(Default)]
 struct Measurement {
     files: usize,
     total_bytes: u64,
-    scan: Duration,
-    read_upload: Duration,
+    total: Duration,
 }
 
 impl Measurement {
-    fn total(&self) -> Duration {
-        self.scan + self.read_upload
-    }
-
-    /// Read + upload throughput in megabits per second (scan time not included).
+    /// Throughput in megabits per second.
     fn mbps(&self) -> f64 {
-        per_second(self.total_bytes as f64 * 8.0 / 1_000_000.0, self.read_upload)
+        per_second(self.total_bytes as f64 * 8.0 / 1_000_000.0, self.total)
     }
 
-    /// Files read + uploaded per second (scan time not included).
     fn files_per_sec(&self) -> f64 {
-        per_second(self.files as f64, self.read_upload)
+        per_second(self.files as f64, self.total)
     }
 }
 
@@ -242,6 +240,7 @@ fn run_benchmark(case: Case, scenario: Scenario) {
         uploader_threads: case.uploader_threads,
         scanner_threads: case.scanner_threads,
         scanner_channel_limit: case.scanner_channel_limit,
+        files_channel_limit: 1024,
         max_memory_used_mb: case.max_memory_used_mb,
         bandwidth_limit_mbps: case.bandwidth_limit_mbps,
         directory: scenario.directory,
@@ -263,39 +262,30 @@ fn run_benchmark(case: Case, scenario: Scenario) {
     assert!(failures.is_empty(), "{} / {} failed: {failures:?}", case.name, scenario.name);
 }
 
-/// Scans, then reads and uploads, once. On error, returns what was measured so far.
+/// Runs the whole pipeline once. On error, returns what was measured so far.
 async fn run_once(config: Arc<Config>) -> (Measurement, Option<String>) {
-    let mut measurement = Measurement::default();
-
     if !Path::new(config.directory).is_dir() {
-        return (measurement, Some(format!("directory {} does not exist", config.directory)));
+        return (Measurement::default(), Some(format!("directory {} does not exist", config.directory)));
     }
 
-    // 1. Scan
-    let start = Instant::now();
-    let scanned = scanner::get_files_list(Arc::clone(&config), Default::default()).await;
-    measurement.scan = start.elapsed();
+    let scanner_stats = Arc::new(ScannerStats::default());
+    let uploader_stats = Arc::new(UploaderStats::default());
 
-    let files = match scanned {
-        Ok(files) => files,
-        Err(e) => return (measurement, Some(format!("scan failed: {e}"))),
+    let start = Instant::now();
+    let outcome = run_pipeline(
+        Arc::clone(&config),
+        Arc::clone(&scanner_stats),
+        Default::default(),
+        Arc::clone(&uploader_stats),
+    )
+    .await;
+
+    let measurement = Measurement {
+        files: scanner_stats.total_files.load(Ordering::Relaxed) as usize,
+        total_bytes: uploader_stats.total_bytes_uploaded.load(Ordering::Relaxed),
+        total: start.elapsed(),
     };
-    measurement.files = files.len();
-
-    // Folders with no files (the Dirs scenarios) only measure the scan
-    if files.is_empty() {
-        return (measurement, None);
-    }
-
-    // Total size, counted between the two timed stages
-    measurement.total_bytes = files.iter().filter_map(|f| f.metadata().ok()).map(|m| m.len()).sum();
-
-    // 2. Read + upload
-    let start = Instant::now();
-    let outcome = file_reader::read_and_upload(files, Arc::clone(&config), Default::default(), Default::default()).await;
-    measurement.read_upload = start.elapsed();
-
-    (measurement, outcome.err().map(|e| format!("read/upload failed: {e}")))
+    (measurement, outcome.err().map(|e| format!("pipeline failed: {e}")))
 }
 
 // ============================================================================
@@ -329,9 +319,7 @@ fn csv_columns(
         // Results
         ("files", m.files.to_string()),
         ("total_bytes", m.total_bytes.to_string()),
-        ("scan_secs", format!("{:.3}", m.scan.as_secs_f64())),
-        ("read_upload_secs", format!("{:.3}", m.read_upload.as_secs_f64())),
-        ("total_secs", format!("{:.3}", m.total().as_secs_f64())),
+        ("total_secs", format!("{:.3}", m.total.as_secs_f64())),
         ("mbps", format!("{:.2}", m.mbps())),
         ("files_per_sec", format!("{:.2}", m.files_per_sec())),
         ("error", csv_field(error.unwrap_or(""))),
@@ -340,14 +328,12 @@ fn csv_columns(
 
 fn save_result(case: &Case, scenario: &Scenario, iteration: usize, m: &Measurement, error: Option<&str>) {
     eprintln!(
-        "[BENCH] {} / {} #{iteration} | {} files, {} bytes | scan {:.2?}, read+upload {:.2?}, total {:.2?} | {:.2} Mbps, {:.1} files/s{}",
+        "[BENCH] {} / {} #{iteration} | {} files, {} bytes | total {:.2?} | {:.2} Mbps, {:.1} files/s{}",
         case.name,
         scenario.name,
         m.files,
         m.total_bytes,
-        m.scan,
-        m.read_upload,
-        m.total(),
+        m.total,
         m.mbps(),
         m.files_per_sec(),
         error.map(|e| format!(" | ERROR: {e}")).unwrap_or_default(),

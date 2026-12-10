@@ -1,30 +1,29 @@
 
 use std::{
-    fs::{DirEntry, File},
+    fs::File,
     io::{self, Read},
-    path::PathBuf,
+    path::Path,
     sync::Arc,
     time::{Duration, Instant},
 };
 
 use crate::{
     config::Config,
-    stats::{ReaderStats, UploaderStats},
-    uploader::{Uploader, UploaderError},
+    helpers::{acquire, receive, send},
+    stats::ReaderStats,
+    uploader::UploaderError,
+    Chunk, FileJob,
 };
 
 use thiserror::Error;
 
 use tokio::{
     sync::{
-        mpsc::{self, Sender, error::SendError},
-        OwnedSemaphorePermit, Semaphore,
+        mpsc::{Receiver, Sender, error::SendError},
+        Semaphore,
     },
     task::{JoinError, JoinSet},
 };
-
-// A chunk holds its memory permit until the upload finishes
-type Chunk = (Vec<u8>, OwnedSemaphorePermit);
 
 #[derive(Debug, Error)]
 pub enum ReaderError {
@@ -41,125 +40,50 @@ pub enum ReaderError {
     SenderError(#[from] SendError<Chunk>),
 }
 
-pub async fn read_and_upload(
-    files_list: Vec<DirEntry>,
+// Reads files from `files_rx` and sends their chunks to `chunks_tx`.
+// Returns when `files_rx` is closed and every file has been read, which closes the chunks channel.
+pub async fn read_files(
+    mut files_rx: Receiver<FileJob>,
+    chunks_tx: Sender<Chunk>,
     config: Arc<Config>,
+    memory: Arc<Semaphore>,
     stats: Arc<ReaderStats>,
-    uploader_stats: Arc<UploaderStats>,
 ) -> Result<(), ReaderError> {
-    let mut reader_task: JoinSet<Result<(), ReaderError>> = JoinSet::new();
-    let mut uploader_tasks: JoinSet<Result<(), UploaderError>> = JoinSet::new();
-
-    let (tx, mut rx) = mpsc::channel::<Chunk>(config.reader_channel_limit);
-    let tx_clone = tx.clone();
-
-    let config_clone = config.clone();
-
-    let uploader = Arc::new(Uploader::new(config.uploader_threads, config.bandwidth_limit_mbps)?);
-
-    let read_semaphore = Arc::new(Semaphore::new(config.reader_threads));
-    let upload_semaphore = Arc::new(Semaphore::new(config.uploader_threads));
-
-    // Memory limit: 1 permit = 1 B
-    let memory_semaphore = Arc::new(Semaphore::new(config.max_memory_used_mb * 1024 * 1024));
-
-    let stats_clone = Arc::clone(&stats);
-
-    reader_task.spawn(async move {
-        let mut read_file_tasks: JoinSet<Result<(), ReaderError>> = JoinSet::new();
-
-        for entry in files_list {
-            let metadata = match entry.metadata() {
-                Ok(metadata) => metadata,
-                Err(e) => {
-                    stats_clone.record_file_failed();
-                    println!("Read File Error: {}: {e}", entry.path().display());
-                    continue;
-                }
-            };
-
-            if metadata.is_dir() {
-                continue;
-            }
-
-            let (permit, waited) = acquire(&read_semaphore, 1).await;
-            stats_clone.record_waiting_reader_slot(waited);
-
-            let path = entry.path();
-            let memory_clone = Arc::clone(&memory_semaphore);
-            let tx_clone = tx_clone.clone();
-            let config_clone = config_clone.clone();
-            let stats_clone = Arc::clone(&stats_clone);
-
-            read_file_tasks.spawn(async move {
-                let _permit = permit;
-                // A file that can't be read (e.g. permission denied) is counted, not fatal
-                if let Err(e) = read_file(path.clone(), &config_clone, tx_clone, memory_clone, Arc::clone(&stats_clone)).await {
-                    stats_clone.record_file_failed();
-                    println!("Read File Error: {}: {e}", path.display());
-                }
-                Ok(())
-            });
-        }
-
-        while let Some(result) = read_file_tasks.join_next().await {
-            result??;
-        }
-
-        Ok(())
-    });
-
-    drop(tx);
+    let read_slots = Arc::new(Semaphore::new(config.reader_threads));
+    let mut read_file_tasks: JoinSet<()> = JoinSet::new();
 
     loop {
-        if rx.is_empty() && reader_task.is_empty() && uploader_tasks.is_empty() {
-            break;
-        }
+        let (job, waited) = receive(&mut files_rx).await;
+        stats.record_files_recv_wait(waited);
+        let Some(job) = job else { break };
 
-        tokio::select! {
-            Some((chunk, memory_permit)) = rx.recv() => {
-                let sas_urls: Vec<&'static str> = config
-                    .sas_url_pool
-                    .iter()
-                    .copied()
-                    .collect();
+        let (permit, waited) = acquire(&read_slots, 1).await;
+        stats.record_waiting_reader_slot(waited);
 
-                let current_url_index = rand::random_range(0..sas_urls.len());
-                let url = sas_urls.get(current_url_index).unwrap().to_string();
-                let uploader_clone = Arc::clone(&uploader);
+        let chunks_tx = chunks_tx.clone();
+        let config = Arc::clone(&config);
+        let memory = Arc::clone(&memory);
+        let stats = Arc::clone(&stats);
 
-                let (permit, waited) = acquire(&upload_semaphore, 1).await;
-                uploader_stats.record_waiting_upload_slot(waited);
-
-                let stats_clone = Arc::clone(&uploader_stats);
-                uploader_tasks.spawn(async move {
-                    let _permit = permit;
-                    let _memory_permit = memory_permit;
-                    upload_file(chunk, &url, uploader_clone, stats_clone).await
-                });
+        read_file_tasks.spawn(async move {
+            let _permit = permit;
+            // A file that can't be read (e.g. permission denied) is counted, not fatal
+            if let Err(e) = read_file(Arc::clone(&job.path), &config, chunks_tx, memory, Arc::clone(&stats)).await {
+                stats.record_file_failed();
+                println!("Read File Error: {}: {e}", job.path.display());
             }
+        });
+    }
 
-            Some(result) = reader_task.join_next() => {
-                match result {
-                    Ok(_) => (),
-                    Err(e) => return Err(e.into()),
-                };
-            }
-
-            Some(result) = uploader_tasks.join_next() => {
-                match result {
-                    Ok(_) => (),
-                    Err(e) => return Err(e.into()),
-                };
-            }
-        }
+    while let Some(result) = read_file_tasks.join_next().await {
+        result?;
     }
 
     Ok(())
 }
 
 async fn read_file(
-    path: PathBuf,
+    path: Arc<Path>,
     config: &Config,
     tx: Sender<Chunk>,
     memory: Arc<Semaphore>,
@@ -167,8 +91,9 @@ async fn read_file(
 ) -> Result<(), ReaderError> {
     let read_chunk_size = (config.data_read_size_mb * 1024 * 1024) as usize; // In bytes
 
+    let open_path = Arc::clone(&path);
     let (mut file, file_size) = tokio::task::spawn_blocking(move || {
-        let file = File::open(path)?;
+        let file = File::open(open_path)?;
         let size = file.metadata()?.len() as usize;
         Ok::<_, io::Error>((file, size))
     })
@@ -207,14 +132,7 @@ async fn read_file(
         remaining -= bytes_read;
         stats.record_read(bytes_read, read_duration);
 
-        let waited = match tx.try_send((buffer, memory_permit)) {
-            Ok(()) => None,
-            Err(e) => {
-                let send_start = Instant::now();
-                tx.send(e.into_inner()).await?;
-                Some(send_start.elapsed())
-            }
-        };
+        let waited = send(&tx, Chunk { path: Arc::clone(&path), data: buffer, memory_permit }).await?;
         stats.record_channel_send_wait(waited);
     }
 
@@ -222,39 +140,15 @@ async fn read_file(
     Ok(())
 }
 
-async fn upload_file(
-    data: Vec<u8>,
-    url: &str,
-    uploader: Arc<Uploader>,
-    stats: Arc<UploaderStats>,
-) -> Result<(), UploaderError> {
-    let bytes = data.len();
-    uploader
-        .upload_chunks(url, data, &stats)
-        .await
-        .inspect_err(|e| {
-            stats.record_upload_failure();
-            println!("Upload File Error: {e}");
-        })?;
-    stats.record_upload(bytes);
-
-    Ok(())
-}
-
-// Takes `n` permits. Returns how long it waited (None if they were free right away).
-async fn acquire(semaphore: &Arc<Semaphore>, n: u32) -> (OwnedSemaphorePermit, Option<Duration>) {
-    if let Ok(permit) = semaphore.clone().try_acquire_many_owned(n) {
-        return (permit, None);
-    }
-    let start = Instant::now();
-    let permit = semaphore.clone().acquire_many_owned(n).await.expect("Semaphore closed");
-    (permit, Some(start.elapsed()))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{TempDir, start_server, test_config};
+    use crate::{
+        stats::UploaderStats,
+        test_support::{TempDir, start_server, test_config},
+        uploader::{upload_files, Uploader},
+    };
+    use tokio::sync::mpsc;
     use std::sync::atomic::Ordering;
 
     const MIB: usize = 1024 * 1024;
@@ -265,39 +159,34 @@ mod tests {
         uploader: Arc<UploaderStats>,
     }
 
-    async fn run(files: Vec<DirEntry>, config: Config) -> Run {
+    // Feeds the files to the reader stage and the chunks to the uploader stage (no scanner or processor)
+    async fn run(files: Vec<FileJob>, config: Config) -> Run {
         let reader = Arc::new(ReaderStats::default());
         let uploader = Arc::new(UploaderStats::default());
+        let config = Arc::new(config);
+        let (files_tx, files_rx) = mpsc::channel(config.files_channel_limit);
+        let (chunks_tx, chunks_rx) = mpsc::channel(config.reader_channel_limit);
+        let client = Arc::new(Uploader::new(config.uploader_threads, config.bandwidth_limit_mbps).unwrap());
+        let memory = Arc::new(Semaphore::new(config.max_memory_used_mb * 1024 * 1024));
+
+        let feed = async move {
+            for job in files {
+                let _ = files_tx.send(job).await;
+            }
+        };
+        let stages = async {
+            let (_, read, uploaded) = tokio::join!(
+                feed,
+                read_files(files_rx, chunks_tx, Arc::clone(&config), memory, reader.clone()),
+                upload_files(chunks_rx, Arc::clone(&config), client, uploader.clone()),
+            );
+            read?;
+            uploaded?;
+            Ok::<(), ReaderError>(())
+        };
         // A timeout turns a deadlock into a failure
-        let result = tokio::time::timeout(
-            Duration::from_secs(60),
-            read_and_upload(files, Arc::new(config), reader.clone(), uploader.clone()),
-        )
-        .await
-        .expect("read_and_upload hung");
+        let result = tokio::time::timeout(Duration::from_secs(60), stages).await.expect("reader stage hung");
         Run { result, reader, uploader }
-    }
-
-    #[tokio::test]
-    async fn acquire_is_immediate_when_free() {
-        let semaphore = Arc::new(Semaphore::new(5));
-        let (_permit, waited) = acquire(&semaphore, 3).await;
-        assert!(waited.is_none());
-        assert_eq!(semaphore.available_permits(), 2);
-    }
-
-    #[tokio::test]
-    async fn acquire_waits_until_permits_are_released() {
-        let semaphore = Arc::new(Semaphore::new(2));
-        let (held, _) = acquire(&semaphore, 2).await;
-
-        let releaser = tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-            drop(held);
-        });
-        let (_permit, waited) = acquire(&semaphore, 1).await;
-        assert!(waited.expect("should have waited") >= Duration::from_millis(40));
-        releaser.await.unwrap();
     }
 
     #[tokio::test]
@@ -320,7 +209,7 @@ mod tests {
             dir.file(&format!("f{i}"), *size);
         }
 
-        let r = run(dir.entries(), test_config(dir.path(), server.url)).await;
+        let r = run(dir.jobs(), test_config(dir.path(), server.url)).await;
         r.result.unwrap();
 
         let total: usize = sizes.iter().sum();
@@ -337,26 +226,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn folders_in_the_list_are_skipped() {
-        let server = start_server(&[201]).await;
-        let dir = TempDir::new();
-        dir.file("a", 10);
-        dir.dir("sub");
-
-        let r = run(dir.entries(), test_config(dir.path(), server.url)).await;
-        r.result.unwrap();
-        assert_eq!(r.reader.completed_files.load(Ordering::Relaxed), 1);
-        assert_eq!(r.reader.failed_files.load(Ordering::Relaxed), 0);
-        assert_eq!(server.requests(), 1);
-    }
-
-    #[tokio::test]
     async fn file_deleted_after_scan_is_counted_as_failed_and_others_continue() {
         let server = start_server(&[201]).await;
         let dir = TempDir::new();
         let gone = dir.file("gone", 10);
         dir.file("stays", 10);
-        let entries = dir.entries();
+        let entries = dir.jobs();
         std::fs::remove_file(gone).unwrap();
 
         let r = run(entries, test_config(dir.path(), server.url)).await;
@@ -377,7 +252,7 @@ mod tests {
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
         let can_still_read = std::fs::File::open(&locked).is_ok(); // true when running as root
 
-        let r = run(dir.entries(), test_config(dir.path(), server.url)).await;
+        let r = run(dir.jobs(), test_config(dir.path(), server.url)).await;
         r.result.unwrap();
 
         let failed = if can_still_read { 0 } else { 1 };
@@ -396,7 +271,7 @@ mod tests {
         let mut config = test_config(dir.path(), server.url);
         config.max_memory_used_mb = 1;
 
-        let r = run(dir.entries(), config).await;
+        let r = run(dir.jobs(), config).await;
         r.result.unwrap();
         assert_eq!(server.requests(), 12);
         assert!(r.reader.memory_waits.load(Ordering::Relaxed) > 0, "should have waited for memory");
@@ -414,7 +289,7 @@ mod tests {
         config.data_read_size_mb = 4;
         config.max_memory_used_mb = 1;
 
-        let r = run(dir.entries(), config).await;
+        let r = run(dir.jobs(), config).await;
         r.result.unwrap();
         assert_eq!(server.requests(), 20);
         assert_eq!(r.reader.total_chunks_read.load(Ordering::Relaxed), 20);
@@ -434,7 +309,7 @@ mod tests {
         config.reader_channel_limit = 1;
         config.uploader_threads = 1;
 
-        let r = run(dir.entries(), config).await;
+        let r = run(dir.jobs(), config).await;
         r.result.unwrap();
         assert_eq!(server.requests(), 10);
     }
@@ -449,7 +324,7 @@ mod tests {
         let mut config = test_config(dir.path(), server.url);
         config.reader_threads = 3;
 
-        let r = run(dir.entries(), config).await;
+        let r = run(dir.jobs(), config).await;
         r.result.unwrap();
         assert_eq!(r.reader.completed_files.load(Ordering::Relaxed), 100);
         assert_eq!(server.requests(), 100);
@@ -465,7 +340,7 @@ mod tests {
 
         let mut config = test_config(dir.path(), server.url);
         config.uploader_threads = 1; // one at a time, so the first request gets the 403
-        let r = run(dir.entries(), config).await;
+        let r = run(dir.jobs(), config).await;
 
         r.result.unwrap();
         assert_eq!(r.uploader.failed_uploads.load(Ordering::Relaxed), 1);

@@ -8,6 +8,8 @@ pub struct ScannerStats {
 
     // Scan threads: time spent scanning and waiting for channel room (added over all threads)
     pub send_ns: AtomicU64,
+    // Time spent sending files to the readers (added over all threads)
+    pub files_send_ns: AtomicU64,
 
     // Coordinator loop (single thread, so these add up to the real total time)
     pub coord_waiting_ns: AtomicU64,
@@ -39,6 +41,10 @@ impl ScannerStats {
         add(&self.send_ns, wait);
     }
 
+    pub fn record_file_send(&self, wait: Duration) {
+        add(&self.files_send_ns, wait);
+    }
+
     pub fn record_directory_scan(&self, files: u64) {
         self.total_files.fetch_add(files, Ordering::Relaxed);
     }
@@ -62,6 +68,7 @@ impl ScannerStats {
 
         let waiting = secs(&self.coord_waiting_ns);
         let sending = secs(&self.send_ns) / threads.max(1) as f64;
+        let files_sending = secs(&self.files_send_ns) / threads.max(1) as f64;
         let idle = secs(&self.coord_idle_ns);
 
         let working = (total - waiting - idle).max(0.0);
@@ -71,7 +78,8 @@ impl ScannerStats {
         println!("  Waiting for new directory:          {idle:.2}s ({:.0}%)", pct(idle, total));
         println!("  Starting scans & collecting files:  {working:.2}s ({:.0}%)", pct(working, total));
         println!("\nScan threads:");
-        println!("  Waiting for channel (avg/thread):   {sending:.2}s ({:.0}%)", pct(sending, total));
+        println!("  Waiting for directory channel:      {sending:.2}s ({:.0}%)", pct(sending, total));
+        println!("  Waiting for files channel:          {files_sending:.2}s ({:.0}%)  (readers too slow)", pct(files_sending, total));
         println!("\nTotal time:                           {total:.2}s");
 
         println!("===================================================\n");
@@ -94,6 +102,9 @@ pub struct ReaderStats {
     pub reader_slot_waits: AtomicU64,
     pub memory_waits: AtomicU64,
     pub channel_send_waits: AtomicU64,
+    // Waiting for the scanner to send a file (single task, so real time)
+    pub files_recv_wait_ns: AtomicU64,
+    pub files_recv_waits: AtomicU64,
 }
 
 impl ReaderStats {
@@ -120,6 +131,10 @@ impl ReaderStats {
         add_wait(&self.memory_wait_ns, &self.memory_waits, wait);
     }
 
+    pub fn record_files_recv_wait(&self, wait: Option<Duration>) {
+        add_wait(&self.files_recv_wait_ns, &self.files_recv_waits, wait);
+    }
+
     pub fn record_channel_send_wait(&self, wait: Option<Duration>) {
         add_wait(&self.channel_send_wait_ns, &self.channel_send_waits, wait);
     }
@@ -137,6 +152,7 @@ impl ReaderStats {
         println!("Bytes read:                          {:.2} MB ({chunks_read} chunks)", mib(bytes_read));
         println!("Reads/sec:                           {:.2}", if total > 0.0 { chunks_read as f64 / total } else { 0.0 });
         println!("Data per read:                       {:.2} KB", per(bytes_read as f64 / 1000.0, chunks_read));
+        println!("Waiting for files:                   {:.2}s ({} times)  (scanner too slow)", secs(&self.files_recv_wait_ns), count(&self.files_recv_waits));
         println!("Waiting for reader slot:             {:.2}s ({} times)", secs(&self.waiting_reader_slot_ns), count(&self.reader_slot_waits));
 
         // Per chunk averages: total time / number of chunks. Percent is the share of one chunk's total.
@@ -147,7 +163,7 @@ impl ReaderStats {
         let share = |t: f64| if chunk_total > 0.0 { t / chunk_total * 100.0 } else { 0.0 };
         println!("\nAverage per chunk ({chunk_total:.3}s total):");
         println!("  Read time:                         {read:.3}s ({:.2}%)", share(read));
-        println!("  Channel send wait:                 {send:.3}s ({:.2}%)", share(send));
+        println!("  Channel send wait:                 {send:.3}s ({:.2}%)  (uploaders too slow)", share(send));
         println!("  Memory wait:                       {memory:.3}s ({:.2}%)", share(memory));
         println!("\nTimes waited (of {chunks_read} chunks):");
         println!("  Channel send:                      {}", count(&self.channel_send_waits));
@@ -169,11 +185,18 @@ pub struct UploaderStats {
     // Waiting in the bandwidth limiter before a request is sent (added over all uploads)
     pub limiter_wait_ns: AtomicU64,
     pub limiter_waits: AtomicU64,
+    // Waiting for the previous stage to send a chunk (single task, so real time)
+    pub chunks_recv_wait_ns: AtomicU64,
+    pub chunks_recv_waits: AtomicU64,
 }
 
 impl UploaderStats {
     pub fn record_waiting_upload_slot(&self, wait: Option<Duration>) {
         add_wait(&self.waiting_upload_slot_ns, &self.upload_slot_waits, wait);
+    }
+
+    pub fn record_chunks_recv_wait(&self, wait: Option<Duration>) {
+        add_wait(&self.chunks_recv_wait_ns, &self.chunks_recv_waits, wait);
     }
 
     pub fn record_limiter_wait(&self, wait: Option<Duration>) {
@@ -205,6 +228,7 @@ impl UploaderStats {
         println!("Bytes uploaded:                      {:.2} MB", mib(bytes_uploaded));
         println!("Data per upload:                     {:.2} KB", per(bytes_uploaded as f64 / 1000.0, upload_chunks));
         println!("Throughput:                          {:.2} Mbps", if total > 0.0 { bytes_uploaded as f64 * 8.0 / 1e6 / total } else { 0.0 });
+        println!("Waiting for chunks:                  {:.2}s ({} times)  (readers too slow)", secs(&self.chunks_recv_wait_ns), count(&self.chunks_recv_waits));
         println!("Waiting for upload thread:           {:.2}s ({} times)", secs(&self.waiting_upload_slot_ns), count(&self.upload_slot_waits));
         println!("Waiting for bandwidth limit:         {:.2}s ({} times)", secs(&self.limiter_wait_ns), count(&self.limiter_waits));
 
