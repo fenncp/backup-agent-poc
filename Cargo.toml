@@ -3,11 +3,7 @@ name = "backup-upload"
 version = "0.1.0"
 edition = "2024"
 
-[features]
-dhat-heap = ["dep:dhat"]
-
 [dependencies]
-dhat = { version = "0.3", optional = true }
 bytes = "1"
 rand = "0.10.4"
 reqwest = "0.13.5"

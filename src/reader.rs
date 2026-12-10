@@ -159,7 +159,7 @@ mod tests {
         uploader: Arc<UploaderStats>,
     }
 
-    // Feeds the files to the reader stage and the chunks to the uploader stage (no scanner or processor)
+    // Feeds the files to the reader stage and the chunks to the uploader stage (no scanner)
     async fn run(files: Vec<FileJob>, config: Config) -> Run {
         let reader = Arc::new(ReaderStats::default());
         let uploader = Arc::new(UploaderStats::default());

@@ -11,9 +11,6 @@ pub struct Config {
     pub reader_threads: usize,
     pub reader_channel_limit: usize,
 
-    // Processor
-    pub processed_channel_limit: usize,
-
     // Uploader
     pub uploader_threads: usize,
 
@@ -36,7 +33,6 @@ impl Config {
             data_read_size_mb: 2,
             reader_threads: 64,
             reader_channel_limit: 16,
-            processed_channel_limit: 16,
             uploader_threads: 128,
 
             max_memory_used_mb: 512, // in MB

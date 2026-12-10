@@ -11,7 +11,7 @@ use std::{
 
 use crate::{
     config::Config,
-    run_pipeline,
+    run_backup,
     stats::{ScannerStats, UploaderStats},
     tests::support::{leak, start_server, start_server_with_delay},
 };
@@ -33,7 +33,6 @@ struct Settings {
     data_read_size_mb: u64,
     reader_threads: usize,
     reader_channel_limit: usize,
-    processed_channel_limit: usize,
     uploader_threads: usize,
     max_memory_used_mb: usize,
     files_channel_limit: usize,
@@ -46,7 +45,6 @@ const BASE: Settings = Settings {
     data_read_size_mb: 4,
     reader_threads: 64,
     reader_channel_limit: 16,
-    processed_channel_limit: 16,
     uploader_threads: 64,
     max_memory_used_mb: 512,
     files_channel_limit: 256,
@@ -62,7 +60,6 @@ const TUNABLES: &[Tunable] = &[
     ("data_read_size_mb", false, &[1, 2, 4, 8, 16, 32], |s, v| s.data_read_size_mb = v as u64),
     ("reader_threads", false, &[8, 16, 32, 64, 128, 256], |s, v| s.reader_threads = v),
     ("reader_channel_limit", false, &[1, 4, 16, 64, 256, 1024], |s, v| s.reader_channel_limit = v),
-    ("processed_channel_limit", false, &[1, 4, 16, 64, 256, 1024], |s, v| s.processed_channel_limit = v),
     ("uploader_threads", false, &[4, 8, 16, 32, 64, 128, 256], |s, v| s.uploader_threads = v),
     ("files_channel_limit", false, &[1, 16, 256, 1024], |s, v| s.files_channel_limit = v),
     ("scanner_threads", true, &[1, 4, 8, 16, 32, 64, 128], |s, v| s.scanner_threads = v),
@@ -90,7 +87,6 @@ fn config(settings: Settings, directory: &'static str, url: &'static str, bandwi
         data_read_size_mb: settings.data_read_size_mb,
         reader_threads: settings.reader_threads,
         reader_channel_limit: settings.reader_channel_limit,
-        processed_channel_limit: settings.processed_channel_limit,
         uploader_threads: settings.uploader_threads,
         max_memory_used_mb: settings.max_memory_used_mb,
         files_channel_limit: settings.files_channel_limit,
@@ -114,7 +110,7 @@ fn run_once(config: Arc<Config>) -> Result<Run, String> {
     let scanner_stats = Arc::new(ScannerStats::default());
     let uploader_stats = Arc::new(UploaderStats::default());
     let start = Instant::now();
-    let result = runtime.block_on(run_pipeline(
+    let result = runtime.block_on(run_backup(
         config,
         Arc::clone(&scanner_stats),
         Default::default(),
@@ -136,8 +132,8 @@ fn run_once(config: Arc<Config>) -> Result<Run, String> {
 
 fn describe(s: Settings) -> String {
     format!(
-        "read {} MB, readers {}, reader chan {}, processed chan {}, uploaders {}, files chan {}, scanner threads {}, scanner chan {}",
-        s.data_read_size_mb, s.reader_threads, s.reader_channel_limit, s.processed_channel_limit, s.uploader_threads, s.files_channel_limit, s.scanner_threads, s.scanner_channel_limit
+        "read {} MB, readers {}, reader chan {}, uploaders {}, files chan {}, scanner threads {}, scanner chan {}",
+        s.data_read_size_mb, s.reader_threads, s.reader_channel_limit, s.uploader_threads, s.files_channel_limit, s.scanner_threads, s.scanner_channel_limit
     )
 }
 

@@ -74,7 +74,6 @@ pub fn test_config(directory: &Path, url: &'static str) -> Config {
         data_read_size_mb: 1,
         reader_threads: 8,
         reader_channel_limit: 4,
-        processed_channel_limit: 4,
         uploader_threads: 4,
         max_memory_used_mb: 16,
         bandwidth_limit_mbps: 100_000,

@@ -9,7 +9,7 @@ use std::{
 use super::{results::save_result, Case, Scenario};
 use crate::{
     config::Config,
-    run_pipeline,
+    run_backup,
     stats::{ScannerStats, UploaderStats},
 };
 
@@ -92,7 +92,7 @@ async fn run_once(config: Arc<Config>) -> (Measurement, Option<String>) {
     let uploader_stats = Arc::new(UploaderStats::default());
 
     let start = Instant::now();
-    let outcome = run_pipeline(
+    let outcome = run_backup(
         Arc::clone(&config),
         Arc::clone(&scanner_stats),
         Default::default(),
