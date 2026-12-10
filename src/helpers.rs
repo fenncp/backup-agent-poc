@@ -11,7 +11,6 @@ use tokio::{
     time::Instant,
 };
 
-// Takes `n` permits.
 pub async fn acquire(semaphore: &Arc<Semaphore>, n: u32) -> (OwnedSemaphorePermit, Option<Duration>) {
     if let Ok(permit) = semaphore.clone().try_acquire_many_owned(n) {
         return (permit, None);

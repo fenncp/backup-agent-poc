@@ -50,7 +50,7 @@ impl TempDir {
             .unwrap()
             .map(|e| e.unwrap())
             .filter(|e| e.file_type().unwrap().is_file())
-            .map(|e| crate::FileJob { path: e.path().into(), size: e.metadata().unwrap().len() })
+            .map(|e| crate::FileJob { path: e.path().into() })
             .collect()
     }
 }

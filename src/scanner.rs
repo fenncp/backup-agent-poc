@@ -70,8 +70,7 @@ fn scan_directory(
                 Err(_) => return,
             }
         } else if file_type.is_file() {
-            let Ok(metadata) = entry.metadata() else { continue };
-            let file = FileJob { path: entry.path().into(), size: metadata.len() };
+            let file = FileJob { path: entry.path().into() };
 
             match blocking_send(files_tx, file) {
                 Ok(waited) => stats.record_file_sent(waited),

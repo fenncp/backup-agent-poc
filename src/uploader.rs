@@ -1,5 +1,3 @@
-// Use reqwest for uploading files
-
 use std::time::Duration;
 
 use crate::{config::Config, helpers::{acquire, receive}, stats::UploaderStats, Chunk};
@@ -10,7 +8,7 @@ use thiserror::Error;
 use tokio::{
     sync::{mpsc::Receiver, Mutex, Semaphore},
     task::{JoinError, JoinSet},
-    time::{Instant, sleep},
+    time::Instant,
 };
 
 use std::{
@@ -20,33 +18,10 @@ use std::{
 
 #[derive(Debug, Error)]
 pub enum UploaderError {
-    #[error("Client Error: {}", describe(.0))]
-    ClientError(#[source] reqwest::Error),
-
-    #[error("Server Error")]
-    ServerError,
+    #[error("Client Error: {0}")]
+    ClientError(#[from] reqwest::Error),
 }
 
-// Drop the SAS URL (it contains the signature) before storing the error.
-impl From<reqwest::Error> for UploaderError {
-    fn from(e: reqwest::Error) -> Self {
-        Self::ClientError(e.without_url())
-    }
-}
-
-// Append the real cause (e.g. "connection reset by peer"), which reqwest's message hides.
-fn describe(e: &reqwest::Error) -> String {
-    let mut msg = e.to_string();
-    let mut source = std::error::Error::source(e);
-    while let Some(cause) = source {
-        msg += &format!(" | caused by: {cause}");
-        source = cause.source();
-    }
-    msg
-}
-
-
-// Uploads every chunk from `rx`, up to `uploader_threads` at a time. Returns when `rx` is closed and all uploads are done.
 pub async fn upload_files(
     mut rx: Receiver<Chunk>,
     config: Arc<Config>,
@@ -95,7 +70,6 @@ pub struct Uploader {
 }
 
 impl Uploader {
-    // Create the client once.
     pub fn new(max_idle: usize, bandwidth_limit_mbps: u32) -> Result<Self, UploaderError> {
         let client = Client::builder()
             .connect_timeout(Duration::from_secs(10))
@@ -104,66 +78,27 @@ impl Uploader {
             .build()?;
 
         let limiter = BandwidthLimiter::new(bandwidth_limit_mbps);
-
         Ok(Self { client, limiter })
     }
 
-    // Reuse the same client for every upload.
     pub async fn upload_chunks(
         &self,
         sas_url: &str,
         data: Vec<u8>,
         stats: &UploaderStats,
     ) -> Result<(), UploaderError> {
-        // Bytes clones share the buffer, so retries don't copy the chunk
-        let data = bytes::Bytes::from(data);
-        let retries = 3;
-        let mut backoff = Duration::from_millis(1000); // in ms
+        stats.record_limiter_wait(self.limiter.acquire(data.len()).await);
+        let call_start = Instant::now();
+        let response = self.client
+            .put(sas_url)
+            .header("x-ms-blob-type", "BlockBlob")
+            .body(data)
+            .send()
+            .await;
+        stats.record_network_call(call_start.elapsed());
 
-        for attempt in 0..retries {
-            stats.record_limiter_wait(self.limiter.acquire(data.len()).await);
-
-            let call_start = Instant::now();
-            let response = self.client
-                .put(sas_url)
-                .header("x-ms-blob-type", "BlockBlob")
-                .body(data.clone())
-                .send()
-                .await;
-            stats.record_network_call(call_start.elapsed());
-
-            match response {
-                Ok(response) => {
-                    let status = response.status();
-                    if status.is_success() {
-                        return Ok(())
-                    }
-                    eprintln!("Error Status Code: {}", status.as_u16());
-                    // Handle 429 for retry respecting Retry-After header
-                    if !status.is_server_error() {
-                        eprintln!("Client Error Occurred");
-                        response.error_for_status()?;
-                    }
-                }
-                Err(e) => {
-                    // Drop the SAS URL (it contains the signature) before printing
-                    eprintln!("Network Error: {}", describe(&e.without_url()));
-                    // if !e.is_connect() && !e.is_timeout() {
-                    //     return Err(e.into());
-                    // }
-                }
-            }
-
-            if attempt + 1 == retries {
-                break;
-            }
-            let jitter = Duration::from_millis(rand::random_range(0..1000));
-            sleep(backoff + jitter).await;
-            backoff *= 2;
-            println!("Retrying {} times", attempt+1)
-        }
-
-        Err(UploaderError::ServerError)
+        response?.error_for_status()?;
+        Ok(())
     }
 }
 
@@ -176,30 +111,20 @@ pub struct BandwidthLimiter {
 impl BandwidthLimiter {
     pub fn new(mbps: u32) -> Arc<Self> {
         Arc::new(Self {
-            // Convert Mbps to bytes per second.
             bytes_per_second: (mbps as f64 * 1_000_000.0) / 8.0,
             next_available: Mutex::new(Instant::now()),
         })
     }
 
-    // Returns how long it waited (None if it could send right away)
     pub async fn acquire(&self, bytes: usize) -> Option<Duration> {
-        // Calculate how long this payload should take.
         let duration = Duration::from_secs_f64(
             bytes as f64 / self.bytes_per_second
         );
-
-        // Reserve bandwidth time.
         let mut next = self.next_available.lock().await;
-
         let now = Instant::now();
         let scheduled = (*next).max(now);
-
         *next = scheduled + duration;
-
         drop(next);
-
-        // Wait until the reserved time.
         if scheduled <= now {
             return None;
         }
@@ -213,6 +138,7 @@ mod tests {
     use super::*;
     use crate::tests::support::start_server;
     use std::sync::atomic::Ordering;
+    use tokio::time::sleep;
 
     // 8 Mbps = 1,000,000 bytes per second
     #[tokio::test(start_paused = true)]
@@ -272,38 +198,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn server_error_is_retried_then_succeeds() {
-        let server = start_server(&[500, 201]).await;
-        let uploader = Uploader::new(2, 100_000).unwrap();
-        uploader.upload_chunks(server.url, vec![1u8; 10], &UploaderStats::default()).await.unwrap();
-        assert_eq!(server.requests(), 2);
-    }
-
-    #[tokio::test]
-    async fn server_error_every_time_gives_up_after_3_tries() {
-        let server = start_server(&[503]).await;
-        let uploader = Uploader::new(2, 100_000).unwrap();
-        let result = uploader.upload_chunks(server.url, vec![1u8; 10], &UploaderStats::default()).await;
-        assert!(matches!(result, Err(UploaderError::ServerError)));
-        assert_eq!(server.requests(), 3);
-    }
-
-    #[tokio::test]
-    async fn client_error_is_not_retried_and_hides_the_url() {
+    async fn error_status_fails_once() {
         let server = start_server(&[403]).await;
         let uploader = Uploader::new(2, 100_000).unwrap();
         let err = uploader.upload_chunks(server.url, vec![1u8; 10], &UploaderStats::default()).await.unwrap_err();
         assert!(matches!(err, UploaderError::ClientError(_)));
         assert_eq!(server.requests(), 1);
-        assert!(!err.to_string().contains("/blob"), "SAS url leaked: {err}");
     }
 
     #[tokio::test]
-    async fn unreachable_server_gives_up_after_3_tries() {
+    async fn unreachable_server_fails() {
         let uploader = Uploader::new(2, 100_000).unwrap();
         // Port 1 is closed: connection refused
         let result = uploader.upload_chunks("http://127.0.0.1:1/blob", vec![1u8; 10], &UploaderStats::default()).await;
-        assert!(matches!(result, Err(UploaderError::ServerError)));
+        assert!(matches!(result, Err(UploaderError::ClientError(_))));
     }
 
     #[tokio::test]

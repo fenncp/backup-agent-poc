@@ -11,7 +11,6 @@ use crate::{
     config::Config,
     helpers::{acquire, receive, send},
     stats::ReaderStats,
-    uploader::UploaderError,
     Chunk, FileJob,
 };
 
@@ -32,9 +31,6 @@ pub enum ReaderError {
 
     #[error("Tokio Error: {0}")]
     TokioError(#[from] JoinError),
-
-    #[error("Uploader Error: {0}")]
-    UploaderError(#[from] UploaderError),
 
     #[error("Sender Error: {0}")]
     SenderError(#[from] SendError<Chunk>),
@@ -132,7 +128,7 @@ async fn read_file(
         remaining -= bytes_read;
         stats.record_read(bytes_read, read_duration);
 
-        let waited = send(&tx, Chunk { path: Arc::clone(&path), data: buffer, memory_permit }).await?;
+        let waited = send(&tx, Chunk { data: buffer, memory_permit }).await?;
         stats.record_channel_send_wait(waited);
     }
 

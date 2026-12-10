@@ -22,11 +22,9 @@ mod tests;
 
 pub struct FileJob {
     pub path: Arc<Path>,
-    pub size: u64,
 }
 
 pub struct Chunk {
-    pub path: Arc<Path>,
     pub data: Vec<u8>,
     pub memory_permit: OwnedSemaphorePermit,
 }
