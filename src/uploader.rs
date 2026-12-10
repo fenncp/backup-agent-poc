@@ -67,6 +67,7 @@ pub async fn upload_files(
     while let Some(result) = upload_tasks.join_next().await {
         result?;
     }
+    stats.timer.finish();
     Ok(())
 }
 
@@ -93,6 +94,7 @@ impl Uploader {
         data: Vec<u8>,
         stats: &UploaderStats,
     ) -> Result<(), UploaderError> {
+        stats.timer.start();
         stats.record_limiter_wait(self.limiter.acquire(data.len()).await);
         let call_start = Instant::now();
         let response = self.client

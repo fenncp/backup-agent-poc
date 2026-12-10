@@ -3,6 +3,8 @@
 //! Scanner settings are compared on the scan-only (Dirs) folders, the others on folders with files.
 //!
 //!   cargo test --release -- --ignored --nocapture local_settings
+//!
+//! `real_bandwidth` at the end of this file is the same kind of sweep against the real Azure URLs.
 
 use std::{
     sync::{atomic::Ordering, Arc},
@@ -46,7 +48,7 @@ const BASE: Settings = Settings {
     reader_threads: 64,
     reader_channel_limit: 16,
     uploader_threads: 64,
-    max_memory_used_mb: 512,
+    max_memory_used_mb: 4096,
     files_channel_limit: 256,
     scanner_threads: 32,
     scanner_channel_limit: 8,
@@ -55,7 +57,7 @@ const BASE: Settings = Settings {
 // name, is a scanner setting, values to try, how to apply a value
 type Tunable = (&'static str, bool, &'static [usize], fn(&mut Settings, usize));
 
-// Memory (512 MB) and bandwidth (uncapped) stay fixed
+// Memory (4096 MB) and bandwidth (uncapped) stay fixed
 const TUNABLES: &[Tunable] = &[
     ("data_read_size_mb", false, &[1, 2, 4, 8, 16, 32], |s, v| s.data_read_size_mb = v as u64),
     ("reader_threads", false, &[8, 16, 32, 64, 128, 256], |s, v| s.reader_threads = v),
@@ -143,7 +145,7 @@ fn local_settings() {
     let server_runtime = tokio::runtime::Runtime::new().unwrap();
     let server = server_runtime.block_on(start_server(&[201]));
 
-    println!("Fixed: max_memory_used_mb=512, bandwidth uncapped. BASE = {} (changed one at a time)", describe(BASE));
+    println!("Fixed: max_memory_used_mb=4096, bandwidth uncapped. BASE = {} (changed one at a time)", describe(BASE));
     for (name, _, values, _) in TUNABLES {
         println!("  {name}: {values:?}");
     }
@@ -239,6 +241,139 @@ fn local_bandwidth() {
                     }
                     Err(e) => println!("{label:28} ERROR: {e}"),
                 }
+            }
+        }
+    }
+}
+
+// The same settings under different bandwidth limits against the real Azure URLs from Config::new().
+// This uploads real data, so run it only when you mean to. Failed uploads print the request URL,
+// so don't share the raw output.
+//
+//   cargo test --release -- --ignored --nocapture real_bandwidth
+#[test]
+#[ignore]
+fn real_bandwidth() {
+    const BANDWIDTHS_MBPS: &[u32] = &[8, 20, 50, 100, 200];
+    const FOLDERS: &[(&str, &str)] = &[
+        ("100MB/1MB (100 files)", "../../test-data/100MB/1MB"),
+        ("Mixed/16KB (6,400 small files)", "../../test-data/Mixed/16KB"),
+    ];
+    const TRIED: &[Tunable] = &[
+        ("data_read_size_mb", false, &[1, 2, 8], |s, v| s.data_read_size_mb = v as u64),
+        ("uploader_threads", false, &[8, 32, 128, 256], |s, v| s.uploader_threads = v),
+    ];
+
+    println!("Real network. Memory fixed at {} MB. BASE = {}", BASE.max_memory_used_mb, describe(BASE));
+    for (name, _, values, _) in TRIED {
+        println!("  {name}: {values:?}");
+    }
+
+    for &bandwidth in BANDWIDTHS_MBPS {
+        for (name, directory) in FOLDERS {
+            println!("\n=== {bandwidth} Mbps limit, {name} ===");
+            println!("{:28} {:>8} {:>8} {:>8}", "setting", "secs", "Mbps", "of limit");
+            let mut all = vec![("BASE".to_string(), BASE)];
+            for (tunable, _, values, apply) in TRIED {
+                for &value in *values {
+                    let mut settings = BASE;
+                    apply(&mut settings, value);
+                    all.push((format!("{tunable}={value}"), settings));
+                }
+            }
+            for (label, settings) in all {
+                match run_once(real_config(settings, directory, bandwidth)) {
+                    Ok(run) => {
+                        let mbps = run.bytes as f64 * 8.0 / 1e6 / run.secs;
+                        println!("{label:28} {:>8.1} {:>8.1} {:>7.0}%", run.secs, mbps, mbps / bandwidth as f64 * 100.0);
+                    }
+                    Err(e) => println!("{label:28} ERROR: {e}"),
+                }
+            }
+        }
+    }
+}
+
+// The real Azure URLs from Config::new() with the given settings
+fn real_config(settings: Settings, directory: &'static str, bandwidth_mbps: u32) -> Arc<Config> {
+    let mut config = Config::new();
+    config.data_read_size_mb = settings.data_read_size_mb;
+    config.reader_threads = settings.reader_threads;
+    config.reader_channel_limit = settings.reader_channel_limit;
+    config.uploader_threads = settings.uploader_threads;
+    config.max_memory_used_mb = settings.max_memory_used_mb;
+    config.files_channel_limit = settings.files_channel_limit;
+    config.scanner_threads = settings.scanner_threads;
+    config.scanner_channel_limit = settings.scanner_channel_limit;
+    config.bandwidth_limit_mbps = bandwidth_mbps;
+    config.directory = directory;
+    Arc::new(config)
+}
+
+// Follow-up to real_bandwidth: big files, and repeated runs (median of 3) of the small file rows
+// that differed between uploader counts.
+//
+//   cargo test --release -- --ignored --nocapture real_bandwidth_more
+#[test]
+#[ignore]
+fn real_bandwidth_more() {
+    // (title, folder, bandwidths, runs per setting, tunables)
+    let parts: Vec<(&str, &'static str, &[u32], usize, &[Tunable])> = vec![
+        (
+            "100MB/32MB (4 big files)",
+            "../../test-data/100MB/32MB",
+            &[50, 100, 200],
+            1,
+            &[
+                ("data_read_size_mb", false, &[1, 2, 8, 32], |s, v| s.data_read_size_mb = v as u64),
+                ("uploader_threads", false, &[8, 32, 128], |s, v| s.uploader_threads = v),
+            ],
+        ),
+        (
+            "Mixed/16KB (6,400 small files)",
+            "../../test-data/Mixed/16KB",
+            &[100, 200],
+            3,
+            &[("uploader_threads", false, &[8, 32, 128, 256], |s, v| s.uploader_threads = v)],
+        ),
+    ];
+
+    println!("Real network. Memory fixed at {} MB. BASE = {}", BASE.max_memory_used_mb, describe(BASE));
+    for (name, directory, bandwidths, runs, tried) in parts {
+        for &bandwidth in bandwidths {
+            println!("\n=== {bandwidth} Mbps limit, {name} ({runs} runs, median) ===");
+            println!("{:28} {:>8} {:>8} {:>8}", "setting", "secs", "Mbps", "of limit");
+            let mut all = vec![("BASE".to_string(), BASE)];
+            for (tunable, _, values, apply) in tried {
+                for &value in *values {
+                    let mut settings = BASE;
+                    apply(&mut settings, value);
+                    all.push((format!("{tunable}={value}"), settings));
+                }
+            }
+            for (label, settings) in all {
+                let mut times = Vec::new();
+                let mut bytes = 0;
+                let mut error = None;
+                for _ in 0..runs {
+                    match run_once(real_config(settings, directory, bandwidth)) {
+                        Ok(run) => {
+                            times.push(run.secs);
+                            bytes = run.bytes;
+                        }
+                        Err(e) => {
+                            error = Some(e);
+                            break;
+                        }
+                    }
+                }
+                if let Some(e) = error {
+                    println!("{label:28} ERROR: {e}");
+                    continue;
+                }
+                let secs = median(times);
+                let mbps = bytes as f64 * 8.0 / 1e6 / secs;
+                println!("{label:28} {secs:>8.1} {mbps:>8.1} {:>7.0}%", mbps / bandwidth as f64 * 100.0);
             }
         }
     }

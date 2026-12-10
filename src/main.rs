@@ -41,23 +41,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config = Arc::new(Config::new());
     let stats = Stats::default();
 
-    let progress = tokio::spawn(print_progress(stats.clone(), start));
+    let progress = tokio::spawn(print_progress(stats.clone()));
     let result = run_backup(config.clone(), stats.clone()).await;
     progress.abort();
     result?;
 
     let total = start.elapsed();
-    stats.print(total, config.scanner_threads);
+    let progress_was_printed = total >= Duration::from_secs(2);
+    stats.print_progress(progress_was_printed);
+    stats.print(config.scanner_threads);
 
     println!("Total Time: {total:?}");
     Ok(())
 }
 
-async fn print_progress(stats: Stats, start: Instant) {
+async fn print_progress(stats: Stats) {
     let mut redraw = false;
     loop {
         tokio::time::sleep(Duration::from_secs(2)).await;
-        stats.print_progress(redraw, start.elapsed());
+        stats.print_progress(redraw);
         redraw = true;
     }
 }

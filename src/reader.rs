@@ -74,6 +74,7 @@ pub async fn read_files(
     while let Some(result) = read_file_tasks.join_next().await {
         result?;
     }
+    stats.timer.finish();
 
     Ok(())
 }

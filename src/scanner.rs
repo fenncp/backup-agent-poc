@@ -2,7 +2,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::Arc,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use tokio::{
@@ -18,6 +18,7 @@ use crate::{
 };
 
 pub async fn scan_files(config: Arc<Config>, files_tx: Sender<FileJob>, stats: Arc<ScannerStats>) {
+    stats.timer.start();
     let (directories_tx, mut directories_rx) = mpsc::channel(config.scanner_channel_limit);
     let mut running_scans = JoinSet::new();
     let mut waiting_directories = vec![PathBuf::from(config.directory)];
@@ -39,15 +40,18 @@ pub async fn scan_files(config: Arc<Config>, files_tx: Sender<FileJob>, stats: A
 
         let directories_waiting = !waiting_directories.is_empty();
         let start = Instant::now();
-        tokio::select! {
-            Some(directory) = directories_rx.recv() => waiting_directories.push(directory),
-            _ = running_scans.join_next() => {}
-        }
+        let thread_freed = tokio::select! {
+            Some(directory) = directories_rx.recv() => {
+                waiting_directories.push(directory);
+                false
+            }
+            _ = running_scans.join_next() => true,
+        };
         if directories_waiting {
-            stats.record_free_thread_wait(Some(start.elapsed()));
+            stats.record_free_thread_wait(start.elapsed(), thread_freed);
         }
     }
-    stats.finish_scan();
+    stats.timer.finish();
 }
 
 fn scan_directory(
@@ -56,6 +60,9 @@ fn scan_directory(
     files_tx: &Sender<FileJob>,
     stats: &ScannerStats,
 ) {
+    let start = Instant::now();
+    let mut waited_total = Duration::ZERO;
+
     let Ok(entries) = fs::read_dir(directory) else {
         eprintln!("Failed to Read A Dir({:?})", directory.file_name());
         return;
@@ -67,7 +74,10 @@ fn scan_directory(
         if file_type.is_dir() {
             stats.record_directory_found();
             match blocking_send(directories_tx, entry.path()) {
-                Ok(waited) => stats.record_directory_send_wait(waited),
+                Ok(waited) => {
+                    stats.record_directory_send_wait(waited);
+                    waited_total += waited.unwrap_or_default();
+                }
                 Err(_) => return,
             }
         } else if file_type.is_file() {
@@ -75,11 +85,15 @@ fn scan_directory(
             let file = FileJob { path: entry.path().into() };
 
             match blocking_send(files_tx, file) {
-                Ok(waited) => stats.record_file_sent(metadata.len(), waited),
+                Ok(waited) => {
+                    stats.record_file_sent(metadata.len(), waited);
+                    waited_total += waited.unwrap_or_default();
+                }
                 Err(_) => return,
             }
         }
     }
+    stats.record_scan_work(start.elapsed().saturating_sub(waited_total));
 }
 
 #[cfg(test)]
