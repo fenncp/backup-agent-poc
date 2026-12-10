@@ -41,12 +41,10 @@ impl ScannerStats {
         add(&self.send_ns, wait);
     }
 
+    // Counts the file as found once it has been sent to the readers
     pub fn record_file_send(&self, wait: Duration) {
+        self.total_files.fetch_add(1, Ordering::Relaxed);
         add(&self.files_send_ns, wait);
-    }
-
-    pub fn record_directory_scan(&self, files: u64) {
-        self.total_files.fetch_add(files, Ordering::Relaxed);
     }
 
     pub fn record_coordinator(&self, waiting: Duration, idle: Duration) {
@@ -336,7 +334,7 @@ mod tests {
     fn printing_filled_stats_does_not_panic() {
         let scanner = ScannerStats::default();
         scanner.record_directory_send(Duration::from_secs(1));
-        scanner.record_directory_scan(10);
+        scanner.record_file_send(Duration::from_secs(1));
         scanner.record_coordinator(Duration::from_secs(5), Duration::from_secs(5)); // more than the total
         scanner.print(Duration::from_secs(1), 4);
     }

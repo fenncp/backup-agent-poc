@@ -96,8 +96,6 @@ fn scan_directory(
     files_tx: Sender<FileJob>,
     stats: Arc<ScannerStats>,
 ) -> io::Result<()> {
-    let mut total_files: u64 = 0;
-
     for entry in fs::read_dir(&directory)
         .inspect_err(|e| eprintln!("Failed to Read A Dir({:?}): {e}", directory.file_name()))? {
         let entry = entry?;
@@ -110,7 +108,6 @@ fn scan_directory(
                 .map_err(|_| io::Error::other("Channel closed"))?;
             stats.record_directory_send(start.elapsed());
         } else if file_type.is_file() {
-            total_files += 1;
             let job = FileJob { path: entry.path().into(), size: entry.metadata()?.len() };
             let start = Instant::now();
             files_tx
@@ -119,8 +116,6 @@ fn scan_directory(
             stats.record_file_send(start.elapsed());
         }
     }
-    stats.record_directory_scan(total_files);
-
     Ok(())
 }
 
