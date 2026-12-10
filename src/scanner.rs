@@ -21,8 +21,8 @@ pub enum ScannerError {
 // Sends each file to `files_tx` as soon as it is found. The channel closes when the scan ends.
 pub async fn scan_files(
     config: Arc<Config>,
-    stats: Arc<ScannerStats>,
     files_tx: Sender<FileJob>,
+    stats: Arc<ScannerStats>,
 ) -> Result<(), ScannerError> {
     // The root is just the first pending directory; the loop below schedules it
     let mut pending_dirs = VecDeque::from([PathBuf::from(config.directory)]);
@@ -140,7 +140,7 @@ mod tests {
             files_list
         };
 
-        let (result, files_list) = tokio::join!(scan_files(config, stats, files_tx), collect);
+        let (result, files_list) = tokio::join!(scan_files(config, files_tx, stats), collect);
         result?;
         Ok(files_list)
     }

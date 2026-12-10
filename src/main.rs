@@ -1,9 +1,12 @@
 use std::{path::Path, sync::Arc, time::Instant};
 
-use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{
+    mpsc::{self, Receiver, Sender},
+    OwnedSemaphorePermit, Semaphore,
+};
 
 use config::Config;
-use stats::{ReaderStats, ScannerStats, UploaderStats};
+use stats::Stats;
 
 mod config;
 mod helpers;
@@ -30,38 +33,38 @@ pub struct Chunk {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let start = Instant::now();
     let config = Arc::new(Config::new());
-    let scanner_stats = Arc::new(ScannerStats::default());
-    let reader_stats = Arc::new(ReaderStats::default());
-    let uploader_stats = Arc::new(UploaderStats::default());
+    let stats = Stats::default();
 
-    run_backup(config.clone(), scanner_stats.clone(), reader_stats.clone(), uploader_stats.clone()).await?;
+    run_backup(config.clone(), stats.clone()).await?;
 
     let total = start.elapsed();
-    scanner_stats.print(total, config.scanner_threads);
-    reader_stats.print(total);
-    uploader_stats.print(total);
+    stats.print(total, config.scanner_threads);
     println!("Total Time: {total:?}");
 
     Ok(())
 }
 
+fn create_channels(config: &Config) -> ((Sender<FileJob>, Receiver<FileJob>), (Sender<Chunk>, Receiver<Chunk>)) {
+    (
+        mpsc::channel(config.files_channel_limit),
+        mpsc::channel(config.reader_channel_limit),
+    )
+}
+
 async fn run_backup(
     config: Arc<Config>,
-    scanner_stats: Arc<ScannerStats>,
-    reader_stats: Arc<ReaderStats>,
-    uploader_stats: Arc<UploaderStats>,
+    stats: Stats,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let (files_tx, files_rx) = mpsc::channel(config.files_channel_limit);
-    let (chunks_tx, chunks_rx) = mpsc::channel(config.reader_channel_limit);
+    let ((files_tx, files_rx), (chunks_tx, chunks_rx)) = create_channels(&config);
 
     let uploader = Arc::new(uploader::Uploader::new(config.uploader_threads, config.bandwidth_limit_mbps)?);
     // Memory limit: 1 permit = 1 B
     let memory = Arc::new(Semaphore::new(config.max_memory_used_mb * 1024 * 1024));
 
     let (scanned, read, uploaded) = tokio::join!(
-        scanner::scan_files(config.clone(), scanner_stats, files_tx),
-        reader::read_files(files_rx, chunks_tx, config.clone(), memory, reader_stats),
-        uploader::upload_files(chunks_rx, config, uploader, uploader_stats),
+        scanner::scan_files(config.clone(), files_tx, stats.scanner),
+        reader::read_files(files_rx, chunks_tx, config.clone(), memory, stats.reader),
+        uploader::upload_files(chunks_rx, config, uploader, stats.uploader),
     );
     scanned?;
     read?;

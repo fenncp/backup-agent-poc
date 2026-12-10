@@ -10,7 +10,7 @@ use super::{results::save_result, Case, Scenario};
 use crate::{
     config::Config,
     run_backup,
-    stats::{ScannerStats, UploaderStats},
+    stats::Stats,
 };
 
 /// Runs benchmarks one at a time, even without `--test-threads=1`.
@@ -88,21 +88,14 @@ async fn run_once(config: Arc<Config>) -> (Measurement, Option<String>) {
         return (Measurement::default(), Some(format!("directory {} does not exist", config.directory)));
     }
 
-    let scanner_stats = Arc::new(ScannerStats::default());
-    let uploader_stats = Arc::new(UploaderStats::default());
+    let stats = Stats::default();
 
     let start = Instant::now();
-    let outcome = run_backup(
-        Arc::clone(&config),
-        Arc::clone(&scanner_stats),
-        Default::default(),
-        Arc::clone(&uploader_stats),
-    )
-    .await;
+    let outcome = run_backup(config, stats.clone()).await;
 
     let measurement = Measurement {
-        files: scanner_stats.total_files.load(Ordering::Relaxed) as usize,
-        total_bytes: uploader_stats.total_bytes_uploaded.load(Ordering::Relaxed),
+        files: stats.scanner.total_files.load(Ordering::Relaxed) as usize,
+        total_bytes: stats.uploader.total_bytes_uploaded.load(Ordering::Relaxed),
         total: start.elapsed(),
     };
     (measurement, outcome.err().map(|e| format!("pipeline failed: {e}")))

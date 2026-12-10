@@ -4,7 +4,7 @@ use std::{
     io::{self, Read},
     path::Path,
     sync::Arc,
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use crate::{
@@ -148,6 +148,7 @@ mod tests {
         tests::support::{TempDir, start_server, test_config},
         uploader::{upload_files, Uploader},
     };
+    use std::time::Duration;
     use tokio::sync::mpsc;
     use std::sync::atomic::Ordering;
 

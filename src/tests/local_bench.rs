@@ -12,7 +12,7 @@ use std::{
 use crate::{
     config::Config,
     run_backup,
-    stats::{ScannerStats, UploaderStats},
+    stats::Stats,
     tests::support::{leak, start_server, start_server_with_delay},
 };
 
@@ -107,26 +107,20 @@ struct Run {
 
 fn run_once(config: Arc<Config>) -> Result<Run, String> {
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let scanner_stats = Arc::new(ScannerStats::default());
-    let uploader_stats = Arc::new(UploaderStats::default());
+    let stats = Stats::default();
     let start = Instant::now();
-    let result = runtime.block_on(run_backup(
-        config,
-        Arc::clone(&scanner_stats),
-        Default::default(),
-        Arc::clone(&uploader_stats),
-    ));
+    let result = runtime.block_on(run_backup(config, stats.clone()));
     let secs = start.elapsed().as_secs_f64();
     result.map_err(|e| e.to_string())?;
-    let failed = uploader_stats.failed_uploads.load(Ordering::Relaxed);
+    let failed = stats.uploader.failed_uploads.load(Ordering::Relaxed);
     if failed > 0 {
         return Err(format!("{failed} uploads failed"));
     }
     Ok(Run {
         secs,
-        files: scanner_stats.total_files.load(Ordering::Relaxed),
-        dirs: scanner_stats.directories_sent.load(Ordering::Relaxed),
-        bytes: uploader_stats.total_bytes_uploaded.load(Ordering::Relaxed),
+        files: stats.scanner.total_files.load(Ordering::Relaxed),
+        dirs: stats.scanner.directories_sent.load(Ordering::Relaxed),
+        bytes: stats.uploader.total_bytes_uploaded.load(Ordering::Relaxed),
     })
 }
 

@@ -1,5 +1,21 @@
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
+
+#[derive(Default, Clone)]
+pub struct Stats {
+    pub scanner: Arc<ScannerStats>,
+    pub reader: Arc<ReaderStats>,
+    pub uploader: Arc<UploaderStats>,
+}
+
+impl Stats {
+    pub fn print(&self, total_time: Duration, scanner_threads: usize) {
+        self.scanner.print(total_time, scanner_threads);
+        self.reader.print(total_time);
+        self.uploader.print(total_time);
+    }
+}
 
 #[derive(Default)]
 pub struct ScannerStats {
