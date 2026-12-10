@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,12 +15,81 @@ impl Stats {
         self.reader.print(total_time);
         self.uploader.print(total_time);
     }
+
+    // Prints a 6 line table. When `redraw` is true it first moves up over the previous one
+    pub fn print_progress(&self, redraw: bool, elapsed: Duration) {
+        let load = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
+        let per_second = |count: u64| count as f64 / elapsed.as_secs_f64().max(0.001);
+        let scan_finished = self.scanner.finished.load(Ordering::Relaxed);
+
+        let scanned_files = load(&self.scanner.total_files);
+        let scanned_bytes = load(&self.scanner.total_bytes);
+        let read_files = load(&self.reader.completed_files);
+        let read_chunks = load(&self.reader.total_chunks_read);
+        let uploaded_files = load(&self.uploader.uploaded_files);
+        let uploaded_chunks = load(&self.uploader.total_upload_chunks);
+        let uploaded_bytes = load(&self.uploader.total_bytes_uploaded);
+
+        let time_left = if !scan_finished || uploaded_bytes == 0 {
+            "calculating...".to_string()
+        } else {
+            let bytes_per_second = uploaded_bytes as f64 / elapsed.as_secs_f64();
+            let seconds = scanned_bytes.saturating_sub(uploaded_bytes) as f64 / bytes_per_second;
+            format_duration(seconds as u64)
+        };
+
+        if redraw {
+            print!("\x1b[6A");
+        }
+        println!("\x1b[K{:<10}{:>8}{:>9}{:>9}{:>9}{:>10}{:>8}", "Progress", "Files", "Chunks", "MB", "Files/s", "Chunks/s", "Failed");
+        println!(
+            "\x1b[K{:<10}{:>8}{:>9}{:>9}{:>9.1}{:>10}{:>8}",
+            if scan_finished { "Scanned" } else { "Scanning" },
+            scanned_files,
+            "-",
+            scanned_bytes / 1_000_000,
+            per_second(scanned_files),
+            "-",
+            "-",
+        );
+        println!(
+            "\x1b[K{:<10}{:>8}{:>9}{:>9}{:>9.1}{:>10.1}{:>8}",
+            "Read",
+            read_files,
+            read_chunks,
+            load(&self.reader.total_bytes_read) / 1_000_000,
+            per_second(read_files),
+            per_second(read_chunks),
+            load(&self.reader.failed_files),
+        );
+        println!(
+            "\x1b[K{:<10}{:>8}{:>9}{:>9}{:>9.1}{:>10.1}{:>8}",
+            "Uploaded",
+            uploaded_files,
+            uploaded_chunks,
+            uploaded_bytes / 1_000_000,
+            per_second(uploaded_files),
+            per_second(uploaded_chunks),
+            load(&self.uploader.failed_uploads),
+        );
+        println!("\x1b[KTime left: {time_left}");
+    }
+}
+
+fn format_duration(seconds: u64) -> String {
+    match seconds {
+        0..=59 => format!("{seconds}s"),
+        60..=3599 => format!("{}m {}s", seconds / 60, seconds % 60),
+        _ => format!("{}h {}m", seconds / 3600, seconds % 3600 / 60),
+    }
 }
 
 #[derive(Default)]
 pub struct ScannerStats {
     pub directories_found: AtomicU64,
     pub total_files: AtomicU64,
+    pub total_bytes: AtomicU64,
+    pub finished: AtomicBool,
     // The loop in scan_files (single task, so real time)
     pub free_thread_wait_ns: AtomicU64,
     pub free_thread_waits: AtomicU64,
@@ -51,6 +120,10 @@ fn secs(counter: &AtomicU64) -> f64 {
 }
 
 impl ScannerStats {
+    pub fn finish_scan(&self) {
+        self.finished.store(true, Ordering::Relaxed);
+    }
+
     pub fn record_directory_found(&self) {
         self.directories_found.fetch_add(1, Ordering::Relaxed);
     }
@@ -65,8 +138,9 @@ impl ScannerStats {
     }
 
     // Counts the file as found once it has been sent to the readers
-    pub fn record_file_sent(&self, wait: Option<Duration>) {
+    pub fn record_file_sent(&self, bytes: u64, wait: Option<Duration>) {
         self.total_files.fetch_add(1, Ordering::Relaxed);
+        self.total_bytes.fetch_add(bytes, Ordering::Relaxed);
         add_wait(&self.files_send_wait_ns, &self.files_send_waits, wait);
     }
 
@@ -186,6 +260,7 @@ impl ReaderStats {
 #[derive(Default)]
 pub struct UploaderStats {
     pub total_bytes_uploaded: AtomicU64,
+    pub uploaded_files: AtomicU64,
     pub total_upload_chunks: AtomicU64,
     pub failed_uploads: AtomicU64,
     // Added over all uploads running in parallel
@@ -217,6 +292,10 @@ impl UploaderStats {
     // Time of the HTTP request only (limiter wait is recorded separately)
     pub fn record_network_call(&self, duration: Duration) {
         add(&self.total_network_call_time_ns, duration);
+    }
+
+    pub fn record_file_uploaded(&self) {
+        self.uploaded_files.fetch_add(1, Ordering::Relaxed);
     }
 
     pub fn record_upload_failure(&self) {
@@ -347,7 +426,7 @@ mod tests {
     fn printing_filled_stats_does_not_panic() {
         let scanner = ScannerStats::default();
         scanner.record_directory_found();
-        scanner.record_file_sent(Some(Duration::from_secs(1)));
+        scanner.record_file_sent(100, Some(Duration::from_secs(1)));
         scanner.record_directory_send_wait(None);
         scanner.record_free_thread_wait(Some(Duration::from_secs(5))); // more than the total
         scanner.print(Duration::from_secs(1), 4);

@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{sync::atomic::Ordering, time::Duration};
 
 use crate::{config::Config, helpers::{acquire, receive}, stats::UploaderStats, Chunk};
 
@@ -25,7 +25,7 @@ pub enum UploaderError {
 pub async fn upload_files(
     mut rx: Receiver<Chunk>,
     config: Arc<Config>,
-    uploader: Arc<Uploader>,
+    uploader_client: Arc<Uploader>,
     stats: Arc<UploaderStats>,
 ) -> Result<(), JoinError> {
     let upload_slots = Arc::new(Semaphore::new(config.uploader_threads));
@@ -34,13 +34,14 @@ pub async fn upload_files(
     loop {
         let (chunk, waited) = receive(&mut rx).await;
         stats.record_chunks_recv_wait(waited);
-        let Some(Chunk { data, memory_permit, .. }) = chunk else { break };
+        let Some(Chunk { data, memory_permit, file_chunks_left }) = chunk else { break };
 
         let (permit, waited) = acquire(&upload_slots, 1).await;
         stats.record_waiting_upload_slot(waited);
 
+        // Choose random url
         let url = config.sas_url_pool[rand::random_range(0..config.sas_url_pool.len())];
-        let uploader = Arc::clone(&uploader);
+        let uploader_client = Arc::clone(&uploader_client);
         let stats = Arc::clone(&stats);
 
         upload_tasks.spawn(async move {
@@ -48,8 +49,13 @@ pub async fn upload_files(
             let _memory_permit = memory_permit; // Released after the upload
             let bytes = data.len();
             // A failed upload is counted, not fatal
-            match uploader.upload_chunks(url, data, &stats).await {
-                Ok(()) => stats.record_upload(bytes),
+            match uploader_client.upload_chunks(url, data, &stats).await {
+                Ok(()) => {
+                    stats.record_upload(bytes);
+                    if file_chunks_left.fetch_sub(1, Ordering::Relaxed) == 1 {
+                        stats.record_file_uploaded();
+                    }
+                }
                 Err(e) => {
                     stats.record_upload_failure();
                     println!("Upload File Error: {e}");

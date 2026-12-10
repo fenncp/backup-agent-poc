@@ -3,7 +3,7 @@ use std::{
     fs::File,
     io::{self, Read},
     path::Path,
-    sync::Arc,
+    sync::{atomic::AtomicUsize, Arc},
     time::Instant,
 };
 
@@ -97,6 +97,7 @@ async fn read_file(
 
     // Read only the file's size, so small files don't reserve a whole chunk or do an extra empty read
     let mut remaining = file_size;
+    let file_chunks_left = Arc::new(AtomicUsize::new(file_size.div_ceil(read_chunk_size)));
     while remaining > 0 {
         let size = remaining.min(read_chunk_size);
 
@@ -128,7 +129,7 @@ async fn read_file(
         remaining -= bytes_read;
         stats.record_read(bytes_read, read_duration);
 
-        let waited = send(&tx, Chunk { data: buffer, memory_permit }).await?;
+        let waited = send(&tx, Chunk { data: buffer, memory_permit, file_chunks_left: Arc::clone(&file_chunks_left) }).await?;
         stats.record_channel_send_wait(waited);
     }
 

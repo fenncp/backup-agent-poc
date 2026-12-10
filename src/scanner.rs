@@ -47,6 +47,7 @@ pub async fn scan_files(config: Arc<Config>, files_tx: Sender<FileJob>, stats: A
             stats.record_free_thread_wait(Some(start.elapsed()));
         }
     }
+    stats.finish_scan();
 }
 
 fn scan_directory(
@@ -70,10 +71,11 @@ fn scan_directory(
                 Err(_) => return,
             }
         } else if file_type.is_file() {
+            let Ok(metadata) = entry.metadata() else { continue };
             let file = FileJob { path: entry.path().into() };
 
             match blocking_send(files_tx, file) {
-                Ok(waited) => stats.record_file_sent(waited),
+                Ok(waited) => stats.record_file_sent(metadata.len(), waited),
                 Err(_) => return,
             }
         }

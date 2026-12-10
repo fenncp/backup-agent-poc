@@ -1,4 +1,8 @@
-use std::{path::Path, sync::Arc, time::Instant};
+use std::{
+    path::Path,
+    sync::{atomic::AtomicUsize, Arc},
+    time::{Duration, Instant},
+};
 
 use tokio::sync::{
     mpsc::{self, Receiver, Sender},
@@ -27,6 +31,8 @@ pub struct FileJob {
 pub struct Chunk {
     pub data: Vec<u8>,
     pub memory_permit: OwnedSemaphorePermit,
+    // Shared by all chunks of a file. The upload that brings it to 0 finishes the file
+    pub file_chunks_left: Arc<AtomicUsize>,
 }
 
 #[tokio::main]
@@ -35,13 +41,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config = Arc::new(Config::new());
     let stats = Stats::default();
 
-    run_backup(config.clone(), stats.clone()).await?;
+    let progress = tokio::spawn(print_progress(stats.clone(), start));
+    let result = run_backup(config.clone(), stats.clone()).await;
+    progress.abort();
+    result?;
 
     let total = start.elapsed();
     stats.print(total, config.scanner_threads);
 
     println!("Total Time: {total:?}");
     Ok(())
+}
+
+async fn print_progress(stats: Stats, start: Instant) {
+    let mut redraw = false;
+    loop {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        stats.print_progress(redraw, start.elapsed());
+        redraw = true;
+    }
 }
 
 fn create_channels(config: &Config) -> ((Sender<FileJob>, Receiver<FileJob>), (Sender<Chunk>, Receiver<Chunk>)) {
