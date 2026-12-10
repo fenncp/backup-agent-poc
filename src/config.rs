@@ -29,20 +29,20 @@ impl Config {
     pub fn new() -> Self {
         Self {
             // Tunables
-            scanner_threads: 32,
+            scanner_threads: 16,
             scanner_channel_limit: 8,
-            files_channel_limit: 1024,
+            files_channel_limit: 256,
             
-            data_read_size_mb: 4,
+            data_read_size_mb: 2,
             reader_threads: 64,
-            reader_channel_limit: 1024,
-            processed_channel_limit: 64,
-            uploader_threads: 64,
+            reader_channel_limit: 16,
+            processed_channel_limit: 16,
+            uploader_threads: 128,
 
             max_memory_used_mb: 512, // in MB
             bandwidth_limit_mbps: 40, // 5 MBps (40 Mbps)
 
-            directory: "../../test-data/100MB/8MB",
+            directory: "../../test-data/512MB",
             sas_url_pool: &[
                 "https://pbdevengg.blob.core.windows.net/devarun/sas-1yr-20260827/blob-001.bin?sp=rcw&st=2026-08-27T14%3A14%3A24Z&se=2027-08-27T14%3A29%3A24Z&spr=https&sv=2021-08-06&sr=b&sig=wDwl7Jdrt%2FOf%2F0P2hkSlXlPq13sspu95sl%2FH8nZHg9c%3D",
                 "https://pbdevengg.blob.core.windows.net/devarun/sas-1yr-20260827/blob-002.bin?sp=rcw&st=2026-08-27T14%3A14%3A24Z&se=2027-08-27T14%3A29%3A24Z&spr=https&sv=2021-08-06&sr=b&sig=A5flaokIWr5XrKU%2FXMrfuyYiVFYVNtb6LkBIhOymwAw%3D",

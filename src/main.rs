@@ -19,9 +19,6 @@ mod reader;
 #[cfg(test)]
 mod tests;
 
-#[cfg(test)]
-mod test_support;
-
 
 #[cfg(feature = "dhat-heap")]
 #[global_allocator]

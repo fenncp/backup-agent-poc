@@ -101,6 +101,11 @@ impl TestServer {
 
 // Answers the Nth request with `statuses[N]` (the last status repeats).
 pub async fn start_server(statuses: &'static [u16]) -> TestServer {
+    start_server_with_delay(statuses, std::time::Duration::ZERO).await
+}
+
+// Same, but waits `delay` before each reply (to imitate network latency).
+pub async fn start_server_with_delay(statuses: &'static [u16], delay: std::time::Duration) -> TestServer {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let requests = Arc::new(AtomicU64::new(0));
@@ -145,6 +150,9 @@ pub async fn start_server(statuses: &'static [u16]) -> TestServer {
                     bytes.fetch_add(len as u64, Ordering::Relaxed);
                     let i = requests.fetch_add(1, Ordering::Relaxed) as usize;
                     let status = statuses[i.min(statuses.len() - 1)];
+                    if !delay.is_zero() {
+                        tokio::time::sleep(delay).await;
+                    }
                     let reply = format!("HTTP/1.1 {status} X\r\nContent-Length: 0\r\n\r\n");
                     if socket.write_all(reply.as_bytes()).await.is_err() {
                         return;

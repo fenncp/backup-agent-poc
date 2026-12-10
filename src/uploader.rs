@@ -139,7 +139,7 @@ impl Uploader {
                         return Ok(())
                     }
                     eprintln!("Error Status Code: {}", status.as_u16());
-                    // Handle 429 for retry
+                    // Handle 429 for retry respecting Retry-After header
                     if !status.is_server_error() {
                         eprintln!("Client Error Occurred");
                         response.error_for_status()?;
@@ -211,7 +211,7 @@ impl BandwidthLimiter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::start_server;
+    use crate::tests::support::start_server;
     use std::sync::atomic::Ordering;
 
     // 8 Mbps = 1,000,000 bytes per second

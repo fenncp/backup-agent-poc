@@ -127,7 +127,7 @@ fn scan_directory(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{TempDir, test_config};
+    use crate::tests::support::{TempDir, test_config};
     use std::{collections::BTreeSet, sync::atomic::Ordering};
 
     // Collects every file into a list

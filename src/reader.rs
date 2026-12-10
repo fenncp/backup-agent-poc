@@ -145,7 +145,7 @@ mod tests {
     use super::*;
     use crate::{
         stats::UploaderStats,
-        test_support::{TempDir, start_server, test_config},
+        tests::support::{TempDir, start_server, test_config},
         uploader::{upload_files, Uploader},
     };
     use tokio::sync::mpsc;
