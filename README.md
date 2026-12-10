@@ -35,7 +35,7 @@ Four stages run at the same time, joined by bounded channels (`run_pipeline` in 
 
 ## Benchmarks
 
-The benchmarks are tests in `src/tests.rs`. Each test runs one **case** (a set of tunables) against one **scenario** (a test-data folder), and is named `tests::<case>::<scenario>`.
+The benchmarks are tests in `src/tests/benchmarks/`. Each test runs one **case** (a set of tunables) against one **scenario** (a test-data folder), and is named `tests::benchmarks::<case>::<scenario>`.
 
 ### Running
 
@@ -70,7 +70,7 @@ To see a `[BENCH]` summary line for every run, add `--nocapture`. Otherwise the 
 
 ### Cases
 
-There are 24 cases in two groups. Every case starts from `BASE` in `tests.rs` (read 4 MB, reader threads 128, reader channel 64, upload threads 32, scanner threads 512, scanner channel 1) and lists only the settings it changes. Memory is fixed at 512 MB and bandwidth at 100 Mbps for every case.
+There are 24 cases in two groups. Every case starts from `BASE` in `src/tests/benchmarks/mod.rs` (read 4 MB, reader threads 128, reader channel 64, upload threads 32, scanner threads 512, scanner channel 1) and lists only the settings it changes. Memory is fixed at 512 MB and bandwidth at 100 Mbps for every case.
 
 **1. Reader/uploader grid (18 cases):** every combination of these values, named `r<read MB>_t<threads>_c<channel>_u<uploads>` (e.g. `r4_t128_c64_u32`):
 
@@ -112,7 +112,7 @@ Scenario names are `t<parent folder>_<file size>`. Each parent folder also gets 
 
 The `Dirs` scenarios have no files, so only the scan is measured (the read/upload time is 0). The `Mixed` scenarios send one request per file, so they are slow and send a lot of requests. `10GB`, the top-level `Dirs`, `1GB/Dirs` and `512MB/"No Permission"` are left out because they're empty.
 
-To add or change a case or scenario, edit the `benchmarks!` block in `src/tests.rs`. Scenario names must not be contained in one another, so that a filter selects exactly one scenario.
+To add or change a case or scenario, edit the `benchmarks!` block in `src/tests/benchmarks/mod.rs`. Scenario names must not be contained in one another, so that a filter selects exactly one scenario.
 
 ### Results
 
