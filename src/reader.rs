@@ -49,8 +49,7 @@ pub async fn read_files(
     let mut read_file_tasks: JoinSet<()> = JoinSet::new();
 
     loop {
-        let (job, waited) = receive(&mut files_rx).await;
-        stats.record_files_recv_wait(waited);
+        let (job, _) = receive(&mut files_rx).await;
         let Some(job) = job else { break };
 
         let (permit, waited) = acquire(&read_slots, 1).await;
@@ -89,12 +88,15 @@ async fn read_file(
     let read_chunk_size = (config.chunk_read_size_mb * 1024 * 1024) as usize; // In bytes
 
     let open_path = Arc::clone(&path);
-    let (mut file, file_size) = tokio::task::spawn_blocking(move || {
+    let (mut file, file_size, open_duration) = tokio::task::spawn_blocking(move || {
+        let start = Instant::now();
         let file = File::open(open_path)?;
+        let open_duration = start.elapsed();
         let size = file.metadata()?.len() as usize;
-        Ok::<_, io::Error>((file, size))
+        Ok::<_, io::Error>((file, size, open_duration))
     })
     .await??;
+    stats.record_open(open_duration);
 
     // Read only the file's size, so small files don't reserve a whole chunk or do an extra empty read
     let mut remaining = file_size;
@@ -106,29 +108,16 @@ async fn read_file(
         let (memory_permit, waited) = acquire(&memory, size as u32).await;
         stats.record_memory_wait(waited);
         let (returned_file, buffer, read_duration) = tokio::task::spawn_blocking(move || {
-            let read_start = Instant::now();
             let mut buffer = vec![0u8; size];
-            let mut filled = 0;
-            while filled < buffer.len() {
-                let n = file.read(&mut buffer[filled..])?;
-                if n == 0 {
-                    break;
-                }
-                filled += n;
-            }
-            buffer.truncate(filled);
+            let read_start = Instant::now();
+            // read_exact fills the whole buffer. A plain read() may return fewer bytes.
+            file.read_exact(&mut buffer)?;
             Ok::<_, io::Error>((file, buffer, read_start.elapsed()))
         })
         .await??;
         file = returned_file;
-        let bytes_read = buffer.len();
-
-        // File got shorter since it was opened
-        if bytes_read == 0 {
-            break;
-        }
-        remaining -= bytes_read;
-        stats.record_read(bytes_read, read_duration);
+        remaining -= size;
+        stats.record_read(size, read_duration);
 
         let waited = send(&tx, Chunk { data: buffer, memory_permit, file_chunks_left: Arc::clone(&file_chunks_left) }).await?;
         stats.record_channel_send_wait(waited);
