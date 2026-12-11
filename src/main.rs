@@ -15,6 +15,8 @@ use stats::Stats;
 use crate::uploader::Uploader;
 
 mod config;
+#[cfg(test)]
+mod downloader;
 mod helpers;
 mod reader;
 mod scanner;

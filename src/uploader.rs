@@ -30,6 +30,7 @@ pub async fn upload_files(
 ) -> Result<(), JoinError> {
     let upload_slots = Arc::new(Semaphore::new(config.uploader_threads));
     let mut upload_tasks: JoinSet<()> = JoinSet::new();
+    let mut chunks_sent = 0;
 
     loop {
         let (chunk, waited) = receive(&mut rx).await;
@@ -39,8 +40,9 @@ pub async fn upload_files(
         let (permit, waited) = acquire(&upload_slots, 1).await;
         stats.record_waiting_upload_slot(waited);
 
-        // Choose random url
-        let url = config.sas_url_pool[rand::random_range(0..config.sas_url_pool.len())];
+        // Round robin
+        let url = config.sas_url_pool[chunks_sent % config.sas_url_pool.len()];
+        chunks_sent += 1;
         let uploader_client = Arc::clone(&uploader_client);
         let stats = Arc::clone(&stats);
 
