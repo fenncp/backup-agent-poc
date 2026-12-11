@@ -354,18 +354,11 @@ pub struct UploaderStats {
     // Waiting in the bandwidth limiter before a request is sent (added over all uploads)
     pub limiter_wait_ns: AtomicU64,
     pub limiter_waits: AtomicU64,
-    // Waiting for the previous stage to send a chunk (single task, so real time)
-    pub chunks_recv_wait_ns: AtomicU64,
-    pub chunks_recv_waits: AtomicU64,
 }
 
 impl UploaderStats {
     pub fn record_waiting_upload_slot(&self, wait: Option<Duration>) {
         add_wait(&self.waiting_upload_slot_ns, &self.upload_slot_waits, wait);
-    }
-
-    pub fn record_chunks_recv_wait(&self, wait: Option<Duration>) {
-        add_wait(&self.chunks_recv_wait_ns, &self.chunks_recv_waits, wait);
     }
 
     pub fn record_limiter_wait(&self, wait: Option<Duration>) {
@@ -392,29 +385,38 @@ impl UploaderStats {
 
     pub fn print(&self) {
         let total = self.timer.elapsed().as_secs_f64();
-        let bytes_uploaded = self.total_bytes_uploaded.load(Ordering::Relaxed);
-        let upload_chunks = self.total_upload_chunks.load(Ordering::Relaxed);
+        let bytes = count(&self.total_bytes_uploaded);
+        let chunks = count(&self.total_upload_chunks);
+        let failed = count(&self.failed_uploads);
+        let files = count(&self.uploaded_files);
+
+        // Includes the time of failed requests too
+        let upload_time = secs(&self.total_network_call_time_ns);
+        let wait_time = secs(&self.waiting_upload_slot_ns) + secs(&self.limiter_wait_ns);
+        let rate = |amount: f64| if upload_time > 0.0 { amount / upload_time } else { 0.0 };
+        let upload_per_file = per(upload_time, files);
+        let wait_per_file = per(wait_time, files);
+        let share = |t: f64| if upload_per_file + wait_per_file > 0.0 { t / (upload_per_file + wait_per_file) * 100.0 } else { 0.0 };
 
         println!("\n================== UPLOADER STATS =================");
-        println!("Active time:                         {total:.2}s");
-        println!("Uploads succeeded / failed:          {upload_chunks} / {}", self.failed_uploads.load(Ordering::Relaxed));
-        println!("Bytes uploaded:                      {:.2} MB", mib(bytes_uploaded));
-        println!("Data per upload:                     {:.2} KB", per(bytes_uploaded as f64 / 1024.0, upload_chunks));
-        println!("Throughput:                          {:.2} Mbps", if total > 0.0 { bytes_uploaded as f64 * 8.0 / 1e6 / total } else { 0.0 });
-        println!("Waiting for chunks:                  {:.2}s ({} times)", secs(&self.chunks_recv_wait_ns), count(&self.chunks_recv_waits));
-        println!("Waiting for upload thread:           {:.2}s ({} times)", secs(&self.waiting_upload_slot_ns), count(&self.upload_slot_waits));
-        println!("Waiting for bandwidth:               {:.2}s ({} times)", secs(&self.limiter_wait_ns), count(&self.limiter_waits));
+        println!("Active time:                          {total:.2}s");
+        println!("Chunks succeeded / failed:            {chunks} / {failed}");
+        println!("Files uploaded:                       {files}");
+        println!("Data uploaded:                        {:.2} MB", mib(bytes));
+        println!("Overall throughput:                   {:.1} Mbps", if total > 0.0 { bytes as f64 * 8.0 / 1e6 / total } else { 0.0 });
 
-        let attempts = upload_chunks + self.failed_uploads.load(Ordering::Relaxed);
-        let slot = per(secs(&self.waiting_upload_slot_ns), attempts);
-        let limiter = per(secs(&self.limiter_wait_ns), attempts);
-        let call = per(secs(&self.total_network_call_time_ns), attempts);
-        let chunk_total = slot + limiter + call;
-        let share = |t: f64| if chunk_total > 0.0 { t / chunk_total * 100.0 } else { 0.0 };
-        println!("\nAverage per chunk ({chunk_total:.3}s total):");
-        println!("  Upload thread wait:                {slot:.3}s ({:.2}%)", share(slot));
-        println!("  Bandwidth limit wait:              {limiter:.3}s ({:.2}%)", share(limiter));
-        println!("  Network call time:                 {call:.3}s ({:.2}%)", share(call));
+        // Added over all uploads running in parallel
+        println!("\nUpload time (network calls only):");
+        println!("  Total:                              {upload_time:.2}s");
+        println!("  Per file:                           {:.1} ms ({:.0}% of file time)", upload_per_file * 1000.0, share(upload_per_file));
+        println!("  Throughput:                         {:.1} MB/s", rate(mib(bytes)));
+        println!("  IOPS (requests/s):                  {:.1}", rate((chunks + failed) as f64));
+
+        println!("\nWaits (count, total time):");
+        println!("  Waiting for free upload thread:     {} times  {:.2}s", count(&self.upload_slot_waits), secs(&self.waiting_upload_slot_ns));
+        println!("  Waiting for bandwidth limit:        {} times  {:.2}s", count(&self.limiter_waits), secs(&self.limiter_wait_ns));
+        println!("  Total:                              {wait_time:.2}s");
+        println!("  Per file:                           {:.1} ms ({:.0}% of file time)", wait_per_file * 1000.0, share(wait_per_file));
         println!("===================================================\n");
     }
 }

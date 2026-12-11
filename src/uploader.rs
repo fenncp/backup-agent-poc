@@ -33,8 +33,7 @@ pub async fn upload_files(
     let mut chunks_sent = 0;
 
     loop {
-        let (chunk, waited) = receive(&mut rx).await;
-        stats.record_chunks_recv_wait(waited);
+        let (chunk, _) = receive(&mut rx).await;
         let Some(Chunk { data, memory_permit, file_chunks_left }) = chunk else { break };
 
         let (permit, waited) = acquire(&upload_slots, 1).await;
