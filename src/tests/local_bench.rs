@@ -211,7 +211,10 @@ fn run_table(table: &Table, settings_list: Vec<(String, Settings)>, make_config:
 // One row of data/sweep_results.csv. The label is "BASE" or "<tunable>=<value>". Every row also
 // has all the settings, so any setting can be put on a graph. Bandwidth 100000 means no limit
 fn save_row(table: &Table, label: &str, s: Settings, result: &Result<(f64, Run), String>) {
-    let (tunable, value) = label.split_once('=').unwrap_or((label, ""));
+    let (tunable, value) = match label.strip_prefix("grid ") {
+        Some(values) => ("grid", values), // "grid <chunk>/<uploaders>/<readers>"
+        None => label.split_once('=').unwrap_or((label, "")),
+    };
     let timestamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
     let (status, files, bytes, secs, mbps, files_per_sec, dirs_per_sec, error) = match result {
         Ok((secs, run)) => (
@@ -331,6 +334,46 @@ fn local_full() {
         ("512MB/Dirs", "../../test-data/512MB/Dirs", 3, true),
     ];
     sweep_on("local_full", FULL, FULL_SCENARIOS);
+}
+
+// Every combination of chunk size, uploader threads and reader threads, to see how they affect
+// each other. 90 combinations on each folder with files, about 1.5 hours
+#[test]
+#[ignore]
+fn local_grid() {
+    const SCENARIOS: &[(&str, &str)] = &[
+        ("1GB/256MB", "../../test-data/1GB/256MB"),
+        ("1GB/64MB", "../../test-data/1GB/64MB"),
+        ("1GB/4MB", "../../test-data/1GB/4MB"),
+        ("100MB/1MB", "../../test-data/100MB/1MB"),
+        ("1GB/128KB", "../../test-data/1GB/128KB"),
+        ("Mixed/16KB", "../../test-data/Mixed/16KB"),
+        ("Mixed/4KB", "../../test-data/Mixed/4KB"),
+        ("Mixed/1KB", "../../test-data/Mixed/1KB"),
+        ("Mixed/512B", "../../test-data/Mixed/512B"),
+    ];
+    let mut grid = vec![("BASE".to_string(), BASE)];
+    for chunk in [1, 2, 4, 8, 16] {
+        for uploaders in [4, 8, 16, 32, 64, 128] {
+            for readers in [8, 64, 256] {
+                let settings = Settings { chunk_read_size_mb: chunk, uploader_threads: uploaders, reader_threads: readers, ..BASE };
+                grid.push((format!("grid {chunk}/{uploaders}/{readers}"), settings));
+            }
+        }
+    }
+
+    let server_runtime = tokio::runtime::Runtime::new().unwrap();
+    let server = server_runtime.block_on(start_server(&[201]));
+    println!("Grid of chunk MB / uploaders / readers. Other settings as BASE = {}", describe(BASE));
+    for (name, directory) in SCENARIOS {
+        if !std::path::Path::new(directory).is_dir() {
+            println!("\n{name}: folder {directory} not found, skipped");
+            continue;
+        }
+        println!("\n=== {name} (3 runs each, median) ===");
+        let table = Table { source: "local_grid", server: "local", scenario: name, bandwidth_mbps: 100_000, runs: 3 };
+        run_table(&table, grid.clone(), |settings| config(settings, directory, server.url, 100_000));
+    }
 }
 
 const BANDWIDTH_TUNABLES: &[Tunable] = &[

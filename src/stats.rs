@@ -10,8 +10,8 @@ pub struct Stats {
 }
 
 impl Stats {
-    pub fn print(&self, scanner_threads: usize) {
-        self.scanner.print(scanner_threads);
+    pub fn print(&self, scanner_threads: usize, directory: &str) {
+        self.scanner.print(scanner_threads, directory);
         self.reader.print();
         self.uploader.print();
         self.print_time_per_file();
@@ -215,7 +215,7 @@ impl ScannerStats {
         add_wait(&self.files_send_wait_ns, &self.files_send_waits, wait);
     }
 
-    pub fn print(&self, scan_threads: usize) {
+    pub fn print(&self, scan_threads: usize, directory: &str) {
         let total = self.timer.elapsed().as_secs_f64();
         let pct = |t: f64| if total > 0.0 { t / total * 100.0 } else { 0.0 };
         let per_thread = |counter: &AtomicU64| secs(counter) / scan_threads.max(1) as f64;
@@ -226,6 +226,7 @@ impl ScannerStats {
         let files_send_wait = per_thread(&self.files_send_wait_ns);
 
         println!("\n================== SCANNER STATS ==================");
+        println!("Root directory:                       {directory}");
         println!("Directories found:                    {}", count(&self.directories_found));
         println!("Files found:                          {files}");
         println!("Files/sec:                            {:.2}", if total > 0.0 { files as f64 / total } else { 0.0 });
@@ -394,7 +395,7 @@ impl UploaderStats {
         println!("Throughput:                          {:.2} Mbps", if total > 0.0 { bytes_uploaded as f64 * 8.0 / 1e6 / total } else { 0.0 });
         println!("Waiting for chunks:                  {:.2}s ({} times)", secs(&self.chunks_recv_wait_ns), count(&self.chunks_recv_waits));
         println!("Waiting for upload thread:           {:.2}s ({} times)", secs(&self.waiting_upload_slot_ns), count(&self.upload_slot_waits));
-        println!("Waiting for bandwidth limit:         {:.2}s ({} times, added over all uploads)", secs(&self.limiter_wait_ns), count(&self.limiter_waits));
+        println!("Waiting for bandwidth:               {:.2}s ({} times)", secs(&self.limiter_wait_ns), count(&self.limiter_waits));
 
         let attempts = upload_chunks + self.failed_uploads.load(Ordering::Relaxed);
         let slot = per(secs(&self.waiting_upload_slot_ns), attempts);
@@ -402,7 +403,7 @@ impl UploaderStats {
         let call = per(secs(&self.total_network_call_time_ns), attempts);
         let chunk_total = slot + limiter + call;
         let share = |t: f64| if chunk_total > 0.0 { t / chunk_total * 100.0 } else { 0.0 };
-        println!("\nAverage per chunk, failed ones included ({chunk_total:.3}s total):");
+        println!("\nAverage per chunk ({chunk_total:.3}s total):");
         println!("  Upload thread wait:                {slot:.3}s ({:.2}%)", share(slot));
         println!("  Bandwidth limit wait:              {limiter:.3}s ({:.2}%)", share(limiter));
         println!("  Network call time:                 {call:.3}s ({:.2}%)", share(call));
