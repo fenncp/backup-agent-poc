@@ -2,7 +2,7 @@
 use std::path::Path;
 
 pub async fn download_file(urls: &[&str], chunks: usize, output: &Path) {
-    let client = reqwest::Client::new();
+    let client: reqwest::Client = reqwest::Client::new();
     let mut data = Vec::new();
     for i in 0..chunks {
         let response = client.get(urls[i % urls.len()]).send().await.unwrap();
