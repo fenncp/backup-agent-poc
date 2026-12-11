@@ -4,12 +4,12 @@ pub struct Config {
     // Scanner
     pub scanner_threads: usize,
     pub scanner_channel_limit: usize,
-    pub files_channel_limit: usize,
+    pub scanner_to_reader_channel_limit: usize,
 
     // Reader
-    pub data_read_size_mb: u64,
+    pub chunk_read_size_mb: u64,
     pub reader_threads: usize,
-    pub reader_channel_limit: usize,
+    pub reader_to_uploader_channel_limit: usize,
 
     // Uploader
     pub uploader_threads: usize,
@@ -26,19 +26,19 @@ impl Config {
     pub fn new() -> Self {
         Self {
             // Tunables
-            scanner_threads: 16,
-            scanner_channel_limit: 8,
-            files_channel_limit: 256,
-            
-            data_read_size_mb: 2,
-            reader_threads: 64,
-            reader_channel_limit: 16,
-            uploader_threads: 32,
+            scanner_threads: 16, // One thread per directory. 16 is enough, 1 is about 3x slower on huge directories
+            scanner_channel_limit: 8, // Subdirectories waiting for the scan loop. Almost no effect
+            scanner_to_reader_channel_limit: 256, // Files waiting for a reader. No effect on speed
 
-            max_memory_used_mb: 512, // in MB
-            bandwidth_limit_mbps: 40, // 5 MBps (40 Mbps)
+            chunk_read_size_mb: 2, // Chunk size, one request each. 1-2 MB is fastest for big files, 8+ about 12% slower
+            reader_threads: 64, // Files read at once. No effect on speed
+            reader_to_uploader_channel_limit: 16, // Chunks waiting for an uploader. No effect on speed
+            uploader_threads: 32, // Uploads at once. The main one: below ~27 small files can't fill the link, 128+ is slower
 
-            directory: "../../test-data/100MB",
+            max_memory_used_mb: 512, // Data read but not yet uploaded. Only limits how far readers run ahead
+            bandwidth_limit_mbps: 40, // Upload speed cap (40 Mbps = 5 MB/s).
+
+            directory: "../../test-data/1GB/256MB",
             sas_url_pool: &[
                 "https://pbdevengg.blob.core.windows.net/devarun/sas-1yr-20260827/blob-001.bin?sp=rcw&st=2026-08-27T14%3A14%3A24Z&se=2027-08-27T14%3A29%3A24Z&spr=https&sv=2021-08-06&sr=b&sig=wDwl7Jdrt%2FOf%2F0P2hkSlXlPq13sspu95sl%2FH8nZHg9c%3D",
                 "https://pbdevengg.blob.core.windows.net/devarun/sas-1yr-20260827/blob-002.bin?sp=rcw&st=2026-08-27T14%3A14%3A24Z&se=2027-08-27T14%3A29%3A24Z&spr=https&sv=2021-08-06&sr=b&sig=A5flaokIWr5XrKU%2FXMrfuyYiVFYVNtb6LkBIhOymwAw%3D",

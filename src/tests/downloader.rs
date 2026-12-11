@@ -89,7 +89,7 @@ async fn upload_then_download_one_byte_file() {
 async fn upload_then_download_with_the_real_config_values() {
     let real = Config::new();
     upload_then_download("real_config", all_urls(), 15 * MIB + 7, 8, |config| {
-        config.data_read_size_mb = real.data_read_size_mb;
+        config.chunk_read_size_mb = real.chunk_read_size_mb;
         config.uploader_threads = real.uploader_threads;
         config.reader_threads = real.reader_threads;
         config.max_memory_used_mb = real.max_memory_used_mb;

@@ -68,8 +68,8 @@ async fn print_progress(stats: Stats) {
 
 fn create_channels(config: &Config) -> ((Sender<FileJob>, Receiver<FileJob>), (Sender<Chunk>, Receiver<Chunk>)) {
     (
-        mpsc::channel(config.files_channel_limit),
-        mpsc::channel(config.reader_channel_limit),
+        mpsc::channel(config.scanner_to_reader_channel_limit),
+        mpsc::channel(config.reader_to_uploader_channel_limit),
     )
 }
 

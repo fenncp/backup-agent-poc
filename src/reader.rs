@@ -86,7 +86,7 @@ async fn read_file(
     memory: Arc<Semaphore>,
     stats: Arc<ReaderStats>,
 ) -> Result<(), ReaderError> {
-    let read_chunk_size = (config.data_read_size_mb * 1024 * 1024) as usize; // In bytes
+    let read_chunk_size = (config.chunk_read_size_mb * 1024 * 1024) as usize; // In bytes
 
     let open_path = Arc::clone(&path);
     let (mut file, file_size) = tokio::task::spawn_blocking(move || {

@@ -10,7 +10,7 @@ use tokio::sync::mpsc;
 
 // Collects every file into a list
 async fn get_files_list(config: Arc<Config>, stats: Arc<ScannerStats>) -> Vec<FileJob> {
-    let (files_tx, mut files_rx) = mpsc::channel::<FileJob>(config.files_channel_limit);
+    let (files_tx, mut files_rx) = mpsc::channel::<FileJob>(config.scanner_to_reader_channel_limit);
 
     let collect = async {
         let mut files_list = Vec::new();

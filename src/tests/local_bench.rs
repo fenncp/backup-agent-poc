@@ -69,9 +69,9 @@ const TUNABLES: &[Tunable] = &[
 ];
 
 // BASE, then one change from BASE per entry
-fn variations(scanner: bool) -> Vec<(String, Settings)> {
+fn variations(tunables: &[Tunable], scanner: bool) -> Vec<(String, Settings)> {
     let mut all = vec![("BASE".to_string(), BASE)];
-    for (name, is_scanner, values, apply) in TUNABLES {
+    for (name, is_scanner, values, apply) in tunables {
         if *is_scanner != scanner {
             continue;
         }
@@ -86,12 +86,12 @@ fn variations(scanner: bool) -> Vec<(String, Settings)> {
 
 fn config(settings: Settings, directory: &'static str, url: &'static str, bandwidth_mbps: u32) -> Arc<Config> {
     Arc::new(Config {
-        data_read_size_mb: settings.data_read_size_mb,
+        chunk_read_size_mb: settings.data_read_size_mb,
         reader_threads: settings.reader_threads,
-        reader_channel_limit: settings.reader_channel_limit,
+        reader_to_uploader_channel_limit: settings.reader_channel_limit,
         uploader_threads: settings.uploader_threads,
         max_memory_used_mb: settings.max_memory_used_mb,
-        files_channel_limit: settings.files_channel_limit,
+        scanner_to_reader_channel_limit: settings.files_channel_limit,
         scanner_threads: settings.scanner_threads,
         scanner_channel_limit: settings.scanner_channel_limit,
         bandwidth_limit_mbps: bandwidth_mbps,
@@ -138,15 +138,13 @@ fn median(mut values: Vec<f64>) -> f64 {
     values[values.len() / 2]
 }
 
-#[test]
-#[ignore]
-fn local_settings() {
+fn sweep(tunables: &[Tunable]) {
     // The server runs on its own runtime so it doesn't take threads from the pipeline
     let server_runtime = tokio::runtime::Runtime::new().unwrap();
     let server = server_runtime.block_on(start_server(&[201]));
 
     println!("Fixed: max_memory_used_mb=4096, bandwidth uncapped. BASE = {} (changed one at a time)", describe(BASE));
-    for (name, _, values, _) in TUNABLES {
+    for (name, _, values, _) in tunables {
         println!("  {name}: {values:?}");
     }
 
@@ -159,7 +157,7 @@ fn local_settings() {
         println!("{:34} {:>8} {:>9} {:>10} {:>10} {:>8}", "setting", "median s", "MB/s", "files/s", "dirs/s", "vs BASE");
 
         let mut base_secs = 0.0;
-        for (label, settings) in variations(*scan_only) {
+        for (label, settings) in variations(tunables, *scan_only) {
             let mut times = Vec::new();
             let (mut files, mut dirs, mut bytes) = (0, 0, 0);
             let mut error = None;
@@ -193,6 +191,27 @@ fn local_settings() {
         }
     }
     std::thread::sleep(Duration::from_millis(100));
+}
+
+#[test]
+#[ignore]
+fn local_settings() {
+    sweep(TUNABLES);
+}
+
+// The settings that showed no effect, with very small and very large values
+//
+//   cargo test --release -- --ignored --nocapture local_extremes
+#[test]
+#[ignore]
+fn local_extremes() {
+    const EXTREMES: &[Tunable] = &[
+        ("reader_threads", false, &[1, 2, 4096], |s, v| s.reader_threads = v),
+        ("reader_channel_limit", false, &[1, 2, 1_000_000], |s, v| s.reader_channel_limit = v),
+        ("files_channel_limit", false, &[1, 2, 1_000_000], |s, v| s.files_channel_limit = v),
+        ("scanner_channel_limit", true, &[1, 2, 1_000_000], |s, v| s.scanner_channel_limit = v),
+    ];
+    sweep(EXTREMES);
 }
 
 // Same settings under different bandwidth limits, with 40 ms of latency per request like the real
@@ -297,12 +316,12 @@ fn real_bandwidth() {
 // The real Azure URLs from Config::new() with the given settings
 fn real_config(settings: Settings, directory: &'static str, bandwidth_mbps: u32) -> Arc<Config> {
     let mut config = Config::new();
-    config.data_read_size_mb = settings.data_read_size_mb;
+    config.chunk_read_size_mb = settings.data_read_size_mb;
     config.reader_threads = settings.reader_threads;
-    config.reader_channel_limit = settings.reader_channel_limit;
+    config.reader_to_uploader_channel_limit = settings.reader_channel_limit;
     config.uploader_threads = settings.uploader_threads;
     config.max_memory_used_mb = settings.max_memory_used_mb;
-    config.files_channel_limit = settings.files_channel_limit;
+    config.scanner_to_reader_channel_limit = settings.files_channel_limit;
     config.scanner_threads = settings.scanner_threads;
     config.scanner_channel_limit = settings.scanner_channel_limit;
     config.bandwidth_limit_mbps = bandwidth_mbps;

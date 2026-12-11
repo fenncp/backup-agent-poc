@@ -22,8 +22,8 @@ async fn run(files: Vec<FileJob>, config: Config) -> Run {
     let reader = Arc::new(ReaderStats::default());
     let uploader = Arc::new(UploaderStats::default());
     let config = Arc::new(config);
-    let (files_tx, files_rx) = mpsc::channel(config.files_channel_limit);
-    let (chunks_tx, chunks_rx) = mpsc::channel(config.reader_channel_limit);
+    let (files_tx, files_rx) = mpsc::channel(config.scanner_to_reader_channel_limit);
+    let (chunks_tx, chunks_rx) = mpsc::channel(config.reader_to_uploader_channel_limit);
     let client = Arc::new(Uploader::new(config.uploader_threads, config.bandwidth_limit_mbps).unwrap());
     let memory = Arc::new(Semaphore::new(config.max_memory_used_mb * 1024 * 1024));
 
@@ -144,7 +144,7 @@ async fn small_files_reserve_only_their_size() {
         dir.file(&format!("f{i}"), 512);
     }
     let mut config = test_config(dir.path(), server.url);
-    config.data_read_size_mb = 4;
+    config.chunk_read_size_mb = 4;
     config.max_memory_used_mb = 1;
 
     let r = run(dir.jobs(), config).await;
@@ -164,7 +164,7 @@ async fn smallest_settings_still_finish() {
     }
     let mut config = test_config(dir.path(), server.url);
     config.reader_threads = 1;
-    config.reader_channel_limit = 1;
+    config.reader_to_uploader_channel_limit = 1;
     config.uploader_threads = 1;
 
     let r = run(dir.jobs(), config).await;

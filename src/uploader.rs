@@ -131,7 +131,7 @@ impl BandwidthLimiter {
             bytes as f64 / self.bytes_per_second
         );
         let mut next = self.next_available.lock().await;
-        let now = Instant::now();
+        let now: Instant = Instant::now();
         let scheduled = (*next).max(now);
         *next = scheduled + duration;
         drop(next);
