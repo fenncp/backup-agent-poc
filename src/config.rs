@@ -25,18 +25,38 @@ pub struct Config {
 impl Config {
     pub fn new() -> Self {
         Self {
-            // Tunables
-            scanner_threads: 16, // One thread per directory. 16 is enough, 1 is about 3x slower on huge directories
-            scanner_channel_limit: 8, // Subdirectories waiting for the scan loop. Almost no effect
-            scanner_to_reader_channel_limit: 256, // Files waiting for a reader. No effect on speed
+            // Directories scanned at the same time. 16 is the fastest on very large trees.
+            // Range 8-32: 8 is about 7% slower, 32 and above is no faster. 1 is about 3x slower.
+            // File size does not matter, only the number of directories.
+            scanner_threads: 16,
+            // Subdirectories waiting for the scan loop. Range 8-256, all about the same.
+            // 1-2 is up to 13% slower on huge trees. File size does not matter.
+            scanner_channel_limit: 8,
+            // Files waiting for a reader. Any value from 1 to 1,000,000 gave the same speed, so 256 is a safe middle.
+            // Range 16-1024. File size does not matter.
+            scanner_to_reader_channel_limit: 256,
 
-            chunk_read_size_mb: 2, // Chunk size, one request each. 1-2 MB is fastest for big files, 8+ about 12% slower
-            reader_threads: 64, // Files read at once. No effect on speed
-            reader_to_uploader_channel_limit: 16, // Chunks waiting for an uploader. No effect on speed
-            uploader_threads: 32, // Uploads at once. The main one: below ~27 small files can't fill the link, 128+ is slower
+            // Size of one chunk, which is one upload request. 1-2 MB are the fastest, 2 MB needs half the requests.
+            // Range 1-4 MB: 4 MB is up to 5% slower. 8 MB and above is 12-25% slower on big files.
+            // Files smaller than a chunk are not affected, so file size only matters for big files.
+            chunk_read_size_mb: 2,
+            // Files read at the same time. Range 8-256, all the same speed.
+            // 1 is as fast for big files but 30-80% slower for small files. 4096 is 10-30% slower for small files.
+            reader_threads: 64,
+            // Chunks waiting for an uploader. Range 1-1024, no effect on speed.
+            // 1,000,000 is 28-53% slower for small files: the readers run too far ahead and hold too much memory.
+            reader_to_uploader_channel_limit: 16,
+            // Uploads at the same time. Range 32-64 fills the link (about 96 Mbps).
+            // 8 is only enough for big files: small files stay at about 30 Mbps. 128 loses about 5%, 256 loses 9-43%.
+            // File size matters: big files need few threads, small files need about 27 or more.
+            uploader_threads: 32,
 
-            max_memory_used_mb: 512, // Data read but not yet uploaded. Only limits how far readers run ahead
-            bandwidth_limit_mbps: 40, // Upload speed cap (40 Mbps = 5 MB/s).
+            // Data that is read but not uploaded yet. Not tuned: all tests used 512 MB or more, with no effect on speed.
+            // It must hold about one chunk per uploader thread (32 x 2 MB = 64 MB) or the uploaders wait for data.
+            max_memory_used_mb: 512,
+            // Upload speed limit. 40 Mbps = 5 MB/s. The link itself tops out at about 96 Mbps, so use 96 or less.
+            // At 50 Mbps or less the limit is the bottleneck and the other settings make no difference.
+            bandwidth_limit_mbps: 40,
 
             directory: "../../test-data/1GB/256MB",
             sas_url_pool: &[
