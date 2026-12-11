@@ -51,7 +51,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let total = start.elapsed();
     let progress_was_printed = total >= Duration::from_secs(2);
     stats.print_progress(progress_was_printed);
-    stats.print(config.scanner_threads, config.directory);
+    stats.print(config.directory);
 
     println!("Total Time: {total:?}");
     Ok(())

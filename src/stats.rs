@@ -10,8 +10,8 @@ pub struct Stats {
 }
 
 impl Stats {
-    pub fn print(&self, scanner_threads: usize, directory: &str) {
-        self.scanner.print(scanner_threads, directory);
+    pub fn print(&self, directory: &str) {
+        self.scanner.print(directory);
         self.reader.print();
         self.uploader.print();
         self.print_time_per_file();
@@ -126,8 +126,9 @@ pub struct ScannerStats {
     pub total_files: AtomicU64,
     pub total_bytes: AtomicU64,
     pub timer: StageTimer,
-    // Time the scan threads spent reading directories, without waiting to send
+    // Time of the file system calls only (read_dir, its entries, metadata), and how many calls
     pub scan_work_ns: AtomicU64,
+    pub io_calls: AtomicU64,
     // The loop in scan_files (single task, so real time)
     pub free_thread_wait_ns: AtomicU64,
     pub free_thread_waits: AtomicU64,
@@ -187,8 +188,9 @@ fn secs(counter: &AtomicU64) -> f64 {
 }
 
 impl ScannerStats {
-    pub fn record_scan_work(&self, work: Duration) {
+    pub fn record_scan_work(&self, work: Duration, io_calls: u64) {
         add(&self.scan_work_ns, work);
+        self.io_calls.fetch_add(io_calls, Ordering::Relaxed);
     }
 
     pub fn record_directory_found(&self) {
@@ -215,30 +217,38 @@ impl ScannerStats {
         add_wait(&self.files_send_wait_ns, &self.files_send_waits, wait);
     }
 
-    pub fn print(&self, scan_threads: usize, directory: &str) {
+    pub fn print(&self, directory: &str) {
         let total = self.timer.elapsed().as_secs_f64();
-        let pct = |t: f64| if total > 0.0 { t / total * 100.0 } else { 0.0 };
-        let per_thread = |counter: &AtomicU64| secs(counter) / scan_threads.max(1) as f64;
-
         let files = count(&self.total_files);
-        let free_thread_wait = secs(&self.free_thread_wait_ns);
-        let directory_send_wait = per_thread(&self.directory_send_wait_ns);
-        let files_send_wait = per_thread(&self.files_send_wait_ns);
+        let directories = count(&self.directories_found);
+        let bytes = count(&self.total_bytes);
+
+        let scan_time = secs(&self.scan_work_ns);
+        let wait_time = secs(&self.free_thread_wait_ns) + secs(&self.directory_send_wait_ns) + secs(&self.files_send_wait_ns);
+        let rate = |amount: f64| if scan_time > 0.0 { amount / scan_time } else { 0.0 };
+        let scan_per_file = per(scan_time, files);
+        let wait_per_file = per(wait_time, files);
+        let share = |t: f64| if scan_per_file + wait_per_file > 0.0 { t / (scan_per_file + wait_per_file) * 100.0 } else { 0.0 };
 
         println!("\n================== SCANNER STATS ==================");
         println!("Root directory:                       {directory}");
-        println!("Directories found:                    {}", count(&self.directories_found));
-        println!("Files found:                          {files}");
-        println!("Files/sec:                            {:.2}", if total > 0.0 { files as f64 / total } else { 0.0 });
+        println!("Active time:                          {total:.2}s");
+        println!("Found:                                {directories} directories, {files} files ({:.2} MB)", mib(bytes));
 
-        println!("\nMain loop:");
-        println!("  Waiting for a free thread:          {free_thread_wait:.2}s ({:.0}%, {} times)", pct(free_thread_wait), count(&self.free_thread_waits));
+        // Added over all scan threads running in parallel
+        println!("\nScan time (file system calls only):");
+        println!("  Total:                              {scan_time:.2}s");
+        println!("  Per file:                           {:.3} ms ({:.0}% of file time)", scan_per_file * 1000.0, share(scan_per_file));
+        // One read_dir per directory and one metadata call per file
+        println!("  IOPS (read_dir + metadata calls/s): {:.0}", rate(count(&self.io_calls) as f64));
+        println!("  Throughput:                         {:.1} MB/s", rate(mib(bytes)));
 
-        println!("\nScan threads (average per thread):");
-        println!("  Waiting to send directories:        {directory_send_wait:.2}s ({:.0}%, {} times)", pct(directory_send_wait), count(&self.directory_send_waits));
-        println!("  Waiting to send files:              {files_send_wait:.2}s ({:.0}%, {} times)", pct(files_send_wait), count(&self.files_send_waits));
-
-        println!("\nActive time:                          {total:.2}s");
+        println!("\nWaits (count, total time):");
+        println!("  Waiting for free scan thread:       {} times  {:.2}s", count(&self.free_thread_waits), secs(&self.free_thread_wait_ns));
+        println!("  Waiting for sending directory:      {} times  {:.2}s", count(&self.directory_send_waits), secs(&self.directory_send_wait_ns));
+        println!("  Waiting for sending file:           {} times  {:.2}s", count(&self.files_send_waits), secs(&self.files_send_wait_ns));
+        println!("  Total:                              {wait_time:.2}s");
+        println!("  Per file:                           {:.3} ms ({:.0}% of file time)", wait_per_file * 1000.0, share(wait_per_file));
         println!("===================================================\n");
     }
 }
@@ -250,7 +260,7 @@ pub struct ReaderStats {
     pub failed_files: AtomicU64,
     pub total_bytes_read: AtomicU64,
     pub total_chunks_read: AtomicU64,
-    // Open + buffer allocation + read, without waits. Added over all readers running in parallel
+    // Open + read, without waits. Added over all readers running in parallel
     pub total_read_time_ns: AtomicU64,
     // Waits, and how many times a wait actually happened (not free right away)
     pub channel_send_wait_ns: AtomicU64,

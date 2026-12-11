@@ -2,7 +2,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::Arc,
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use tokio::{
@@ -54,44 +54,38 @@ pub async fn scan_files(config: Arc<Config>, files_tx: Sender<FileJob>, stats: A
     stats.timer.finish();
 }
 
-fn scan_directory(
-    directory: &Path,
-    directories_tx: &Sender<PathBuf>,
-    files_tx: &Sender<FileJob>,
-    stats: &ScannerStats,
-) {
+// Scan time is only the file system calls: reading the directory listing and each file's metadata
+fn scan_directory(directory: &Path, directories_tx: &Sender<PathBuf>, files_tx: &Sender<FileJob>, stats: &ScannerStats) {
     let start = Instant::now();
-    let mut waited_total = Duration::ZERO;
-
-    let Ok(entries) = fs::read_dir(directory) else {
+    // collect() reads the whole listing here, so it is part of this time
+    let entries = fs::read_dir(directory).map(|entries| entries.flatten().collect::<Vec<_>>());
+    stats.record_scan_work(start.elapsed(), 1);
+    let Ok(entries) = entries else {
         eprintln!("Failed to Read A Dir({:?})", directory.file_name());
         return;
     };
 
-    for entry in entries.flatten() {
+    for entry in entries {
+        // Comes from the directory listing, no disk access
         let Ok(file_type) = entry.file_type() else { continue };
 
         if file_type.is_dir() {
             stats.record_directory_found();
             match blocking_send(directories_tx, entry.path()) {
-                Ok(waited) => {
-                    stats.record_directory_send_wait(waited);
-                    waited_total += waited.unwrap_or_default();
-                }
+                Ok(waited) => stats.record_directory_send_wait(waited),
                 Err(_) => return,
             }
         } else if file_type.is_file() {
-            let Ok(metadata) = entry.metadata() else { continue };
+            let start = Instant::now();
+            let metadata = entry.metadata();
+            stats.record_scan_work(start.elapsed(), 1);
+            let Ok(metadata) = metadata else { continue };
             let file = FileJob { path: entry.path().into() };
 
             match blocking_send(files_tx, file) {
-                Ok(waited) => {
-                    stats.record_file_sent(metadata.len(), waited);
-                    waited_total += waited.unwrap_or_default();
-                }
+                Ok(waited) => stats.record_file_sent(metadata.len(), waited),
                 Err(_) => return,
             }
         }
     }
-    stats.record_scan_work(start.elapsed().saturating_sub(waited_total));
 }

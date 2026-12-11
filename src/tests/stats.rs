@@ -71,7 +71,7 @@ fn uploader_stats_add_up() {
 // Printing with nothing recorded (zero chunks, zero time, zero threads) must not panic or divide by zero
 #[test]
 fn printing_empty_stats_does_not_panic() {
-    ScannerStats::default().print(0, "dir");
+    ScannerStats::default().print("dir");
     ReaderStats::default().print();
     UploaderStats::default().print();
 }
@@ -83,5 +83,5 @@ fn printing_filled_stats_does_not_panic() {
     scanner.record_file_sent(100, Some(Duration::from_secs(1)));
     scanner.record_directory_send_wait(None);
     scanner.record_free_thread_wait(Duration::from_secs(5), true); // more than the total
-    scanner.print(4, "dir");
+    scanner.print("dir");
 }
