@@ -1,5 +1,6 @@
 // Test code: shared helpers, the benchmarks, and the local-server sweeps.
 
+pub mod csv;
 pub mod support;
 
 mod downloader;
