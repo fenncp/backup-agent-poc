@@ -17,27 +17,33 @@ impl Stats {
         self.print_time_per_file();
     }
 
-    // Splits the average time spent on one file between the scanner, reader and uploader
+    // Splits the average time of one file between work and waiting in each stage. The times are
+    // added over all the chunks of the file, which are handled in parallel, so they can add up to
+    // more than the time the file really took. Waits of the main loops are not part of any file
     fn print_time_per_file(&self) {
-        let per_file = |total_ns: &AtomicU64, files: &AtomicU64| {
-            let files = count(files);
-            if files > 0 { secs(total_ns) / files as f64 } else { 0.0 }
-        };
-        let scan = per_file(&self.scanner.scan_work_ns, &self.scanner.total_files);
-        // Failed files took time too, so divide by every file the stage worked on
-        let read_files = count(&self.reader.completed_files) + count(&self.reader.failed_files);
-        let read = per(secs(&self.reader.total_read_time_ns), read_files);
-        // Every file read in full was handed to the uploader, whether its uploads worked or not
-        let upload = per_file(&self.uploader.total_network_call_time_ns, &self.reader.completed_files);
-        let total = scan + read + upload;
-        let share = |t: f64| if total > 0.0 { t / total * 100.0 } else { 0.0 };
+        let (scanner, reader, uploader) = (&self.scanner, &self.reader, &self.uploader);
+        let scanned_files = count(&scanner.total_files);
+        // A file that failed to read still used time, and every file read in full goes to the uploader
+        let read_files = count(&reader.completed_files) + count(&reader.failed_files);
+        let uploaded_files = count(&reader.completed_files);
 
-        println!("================ TIME PER FILE (average) ==========");
-        println!("Scanner (reading directories):       {:>9.3} ms  {:>5.1}%", scan * 1000.0, share(scan));
-        println!("Reader (reading file data):          {:>9.3} ms  {:>5.1}%", read * 1000.0, share(read));
-        println!("Uploader (network calls):            {:>9.3} ms  {:>5.1}%", upload * 1000.0, share(upload));
-        println!("Total:                               {:>9.3} ms", total * 1000.0);
-        println!("Waiting (queues, memory, bandwidth limit) is not counted");
+        let rows = [
+            ("Scanner: reading directories", per(secs(&scanner.scan_work_ns), scanned_files)),
+            ("Scanner: waiting to send the file", per(secs(&scanner.files_send_wait_ns), scanned_files)),
+            ("Reader: reading file data", per(secs(&reader.total_read_time_ns), read_files)),
+            ("Reader: waiting for memory", per(secs(&reader.memory_wait_ns), read_files)),
+            ("Reader: waiting to send chunks", per(secs(&reader.channel_send_wait_ns), read_files)),
+            ("Uploader: network calls", per(secs(&uploader.total_network_call_time_ns), uploaded_files)),
+            ("Uploader: waiting for bandwidth limit", per(secs(&uploader.limiter_wait_ns), uploaded_files)),
+        ];
+        let total: f64 = rows.iter().map(|(_, time)| time).sum();
+
+        println!("============= TIME PER FILE (average) =============");
+        for (name, time) in rows {
+            let share = if total > 0.0 { time / total * 100.0 } else { 0.0 };
+            println!("{name:<38}{:>10.1} ms {share:>5.1}%", time * 1000.0);
+        }
+        println!("{:<38}{:>10.1} ms", "Total", total * 1000.0);
         println!("===================================================\n");
     }
 
@@ -71,34 +77,34 @@ impl Stats {
         if redraw {
             print!("\x1b[5A");
         }
-        println!("\x1b[K{:<10}{:>8}{:>9}{:>9}{:>9}{:>10}{:>8}", "Progress", "Files", "Chunks", "MB", "Files/s", "Chunks/s", "Failed");
+        println!("\x1b[K{:<10}{:>8}{:>9}{:>9}{:>11}{:>10}{:>8}", "Progress", "Files", "Chunks", "MB", "Files/min", "Chunks/s", "Failed");
         println!(
-            "\x1b[K{:<10}{:>8}{:>9}{:>9.0}{:>9.1}{:>10}{:>8}",
+            "\x1b[K{:<10}{:>8}{:>9}{:>9.0}{:>11.1}{:>10}{:>8}",
             if scan_finished { "Scanned" } else { "Scanning" },
             scanned_files,
             "-",
             mib(scanned_bytes),
-            per_second(scanned_files, scan_time),
+            per_second(scanned_files, scan_time) * 60.0,
             "-",
             "-",
         );
         println!(
-            "\x1b[K{:<10}{:>8}{:>9}{:>9.0}{:>9.1}{:>10.1}{:>8}",
+            "\x1b[K{:<10}{:>8}{:>9}{:>9.0}{:>11.1}{:>10.1}{:>8}",
             "Read",
             read_files,
             read_chunks,
             mib(load(&self.reader.total_bytes_read)),
-            per_second(read_files, read_time),
+            per_second(read_files, read_time) * 60.0,
             per_second(read_chunks, read_time),
             load(&self.reader.failed_files),
         );
         println!(
-            "\x1b[K{:<10}{:>8}{:>9}{:>9.0}{:>9.1}{:>10.1}{:>8}",
+            "\x1b[K{:<10}{:>8}{:>9}{:>9.0}{:>11.1}{:>10.1}{:>8}",
             "Uploaded",
             uploaded_files,
             uploaded_chunks,
             mib(uploaded_bytes),
-            per_second(uploaded_files, upload_time),
+            per_second(uploaded_files, upload_time) * 60.0,
             per_second(uploaded_chunks, upload_time),
             load(&self.uploader.failed_uploads),
         );
@@ -229,7 +235,7 @@ impl ScannerStats {
 
         println!("\nScan threads (average per thread):");
         println!("  Waiting to send directories:        {directory_send_wait:.2}s ({:.0}%, {} times)", pct(directory_send_wait), count(&self.directory_send_waits));
-        println!("  Waiting to send files:              {files_send_wait:.2}s ({:.0}%, {} times)  (readers too slow)", pct(files_send_wait), count(&self.files_send_waits));
+        println!("  Waiting to send files:              {files_send_wait:.2}s ({:.0}%, {} times)", pct(files_send_wait), count(&self.files_send_waits));
 
         println!("\nActive time:                          {total:.2}s");
         println!("===================================================\n");
