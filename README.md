@@ -29,7 +29,7 @@ Three stages run at the same time, joined by bounded channels (`run_backup` in `
 
 1. **Scan** (`src/scanner.rs`): a parallel directory walk. Up to `scanner_threads` directories are scanned at a time, each on its own blocking task. Each task sends its files to the readers and its subdirectories back to the scanner over a bounded channel (`scanner_channel_limit`).
 2. **Read** (`src/reader.rs`): one task per file, with at most `reader_threads` running at once. Each task reads the file in `data_read_size_mb` chunks, within the memory limit, and sends them on.
-3. **Upload** (`src/uploader.rs`): one task per chunk, with at most `uploader_threads` running at once. Each uploads to a random SAS URL, within the bandwidth cap.
+3. **Upload** (`src/uploader.rs`): one task per chunk, with at most `uploader_threads` running at once. Chunks go to the SAS URLs in turn (round robin), within the bandwidth cap.
 
 ## Benchmarks
 

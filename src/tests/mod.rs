@@ -2,5 +2,12 @@
 
 pub mod support;
 
+mod downloader;
+mod helpers;
+mod reader;
+mod scanner;
+mod stats;
+mod uploader;
+
 mod benchmarks;
 mod local_bench;
