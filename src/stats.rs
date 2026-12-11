@@ -17,24 +17,19 @@ impl Stats {
         self.print_time_per_file();
     }
 
-    // Splits the average time of one file between work and waiting in each stage. The times are
-    // added over all the chunks of the file, which are handled in parallel, so they can add up to
-    // more than the time the file really took. Waits of the main loops are not part of any file
+    // The per file work and wait times of each stage, the same numbers as in the stage stats.
+    // Times are added over parallel threads, so they can add up to more than a file really took
     fn print_time_per_file(&self) {
-        let (scanner, reader, uploader) = (&self.scanner, &self.reader, &self.uploader);
-        let scanned_files = count(&scanner.total_files);
-        // A file that failed to read still used time, and every file read in full goes to the uploader
-        let read_files = count(&reader.completed_files) + count(&reader.failed_files);
-        let uploaded_files = count(&reader.completed_files);
-
+        let (scan, scan_wait) = self.scanner.per_file();
+        let (read, read_wait) = self.reader.per_file();
+        let (upload, upload_wait) = self.uploader.per_file();
         let rows = [
-            ("Scanner: reading directories", per(secs(&scanner.scan_work_ns), scanned_files)),
-            ("Scanner: waiting to send the file", per(secs(&scanner.files_send_wait_ns), scanned_files)),
-            ("Reader: reading file data", per(secs(&reader.total_read_time_ns), read_files)),
-            ("Reader: waiting for memory", per(secs(&reader.memory_wait_ns), read_files)),
-            ("Reader: waiting to send chunks", per(secs(&reader.channel_send_wait_ns), read_files)),
-            ("Uploader: network calls", per(secs(&uploader.total_network_call_time_ns), uploaded_files)),
-            ("Uploader: waiting for bandwidth limit", per(secs(&uploader.limiter_wait_ns), uploaded_files)),
+            ("Scanner: file system calls", scan),
+            ("Scanner: waits", scan_wait),
+            ("Reader: read time", read),
+            ("Reader: waits", read_wait),
+            ("Uploader: network calls", upload),
+            ("Uploader: waits", upload_wait),
         ];
         let total: f64 = rows.iter().map(|(_, time)| time).sum();
 
@@ -217,6 +212,16 @@ impl ScannerStats {
         add_wait(&self.files_send_wait_ns, &self.files_send_waits, wait);
     }
 
+    fn wait_time(&self) -> f64 {
+        secs(&self.free_thread_wait_ns) + secs(&self.directory_send_wait_ns) + secs(&self.files_send_wait_ns)
+    }
+
+    // (scan time, wait time) per file
+    pub fn per_file(&self) -> (f64, f64) {
+        let files = count(&self.total_files);
+        (per(secs(&self.scan_work_ns), files), per(self.wait_time(), files))
+    }
+
     pub fn print(&self, directory: &str) {
         let total = self.timer.elapsed().as_secs_f64();
         let files = count(&self.total_files);
@@ -224,10 +229,9 @@ impl ScannerStats {
         let bytes = count(&self.total_bytes);
 
         let scan_time = secs(&self.scan_work_ns);
-        let wait_time = secs(&self.free_thread_wait_ns) + secs(&self.directory_send_wait_ns) + secs(&self.files_send_wait_ns);
+        let wait_time = self.wait_time();
         let rate = |amount: f64| if scan_time > 0.0 { amount / scan_time } else { 0.0 };
-        let scan_per_file = per(scan_time, files);
-        let wait_per_file = per(wait_time, files);
+        let (scan_per_file, wait_per_file) = self.per_file();
         let share = |t: f64| if scan_per_file + wait_per_file > 0.0 { t / (scan_per_file + wait_per_file) * 100.0 } else { 0.0 };
 
         println!("\n================== SCANNER STATS ==================");
@@ -272,6 +276,16 @@ pub struct ReaderStats {
 }
 
 impl ReaderStats {
+    fn wait_time(&self) -> f64 {
+        secs(&self.waiting_reader_slot_ns) + secs(&self.memory_wait_ns) + secs(&self.channel_send_wait_ns)
+    }
+
+    // (read time, wait time) per completed file
+    pub fn per_file(&self) -> (f64, f64) {
+        let files = count(&self.completed_files);
+        (per(secs(&self.total_read_time_ns), files), per(self.wait_time(), files))
+    }
+
     pub fn record_file_completed(&self) {
         self.completed_files.fetch_add(1, Ordering::Relaxed);
     }
@@ -311,7 +325,7 @@ impl ReaderStats {
         let reads = self.total_chunks_read.load(Ordering::Relaxed);
 
         let read_time = secs(&self.total_read_time_ns);
-        let wait_time = secs(&self.waiting_reader_slot_ns) + secs(&self.memory_wait_ns) + secs(&self.channel_send_wait_ns);
+        let wait_time = self.wait_time();
         let rate = |amount: f64| if read_time > 0.0 { amount / read_time } else { 0.0 };
 
         println!("\n================== READER STATS ===================");
@@ -319,8 +333,7 @@ impl ReaderStats {
         println!("Files succeeded / failed:            {completed} / {}", self.failed_files.load(Ordering::Relaxed));
         println!("Data read:                           {:.2} MB ({reads} reads)", mib(bytes_read));
 
-        let read_per_file = per(read_time, completed);
-        let wait_per_file = per(wait_time, completed);
+        let (read_per_file, wait_per_file) = self.per_file();
         let share = |t: f64| if read_per_file + wait_per_file > 0.0 { t / (read_per_file + wait_per_file) * 100.0 } else { 0.0 };
 
         println!("\nRead time (no waits):");
@@ -357,6 +370,16 @@ pub struct UploaderStats {
 }
 
 impl UploaderStats {
+    fn wait_time(&self) -> f64 {
+        secs(&self.waiting_upload_slot_ns) + secs(&self.limiter_wait_ns)
+    }
+
+    // (upload time, wait time) per uploaded file
+    pub fn per_file(&self) -> (f64, f64) {
+        let files = count(&self.uploaded_files);
+        (per(secs(&self.total_network_call_time_ns), files), per(self.wait_time(), files))
+    }
+
     pub fn record_waiting_upload_slot(&self, wait: Option<Duration>) {
         add_wait(&self.waiting_upload_slot_ns, &self.upload_slot_waits, wait);
     }
@@ -392,10 +415,9 @@ impl UploaderStats {
 
         // Includes the time of failed requests too
         let upload_time = secs(&self.total_network_call_time_ns);
-        let wait_time = secs(&self.waiting_upload_slot_ns) + secs(&self.limiter_wait_ns);
+        let wait_time = self.wait_time();
         let rate = |amount: f64| if upload_time > 0.0 { amount / upload_time } else { 0.0 };
-        let upload_per_file = per(upload_time, files);
-        let wait_per_file = per(wait_time, files);
+        let (upload_per_file, wait_per_file) = self.per_file();
         let share = |t: f64| if upload_per_file + wait_per_file > 0.0 { t / (upload_per_file + wait_per_file) * 100.0 } else { 0.0 };
 
         println!("\n================== UPLOADER STATS =================");
