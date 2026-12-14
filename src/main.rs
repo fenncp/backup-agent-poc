@@ -79,7 +79,7 @@ async fn run_backup(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let ((files_tx, files_rx), (chunks_tx, chunks_rx)) = create_channels(&config);
 
-    let uploader_client = Arc::new(Uploader::new(config.uploader_threads, config.bandwidth_limit_mbps)?);
+    let uploader_client = Arc::new(Uploader::new(config.uploader_threads, config.bandwidth_limit_mbps, config.upload_enabled)?);
     // Memory limit: 1 permit = 1 B
     let memory_limit = Arc::new(Semaphore::new(config.max_memory_used_mb * 1024 * 1024));
 

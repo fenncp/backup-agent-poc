@@ -9,7 +9,7 @@ use std::{
 
 use crate::{
     config::Config,
-    helpers::{acquire, receive, send},
+    helpers::{acquire, send},
     stats::ReaderStats,
     Chunk, FileJob,
 };
@@ -49,8 +49,7 @@ pub async fn read_files(
     let mut read_file_tasks: JoinSet<()> = JoinSet::new();
 
     loop {
-        let (job, _) = receive(&mut files_rx).await;
-        let Some(job) = job else { break };
+        let Some(job) = files_rx.recv().await else { break };
 
         let (permit, waited) = acquire(&read_slots, 1).await;
         stats.record_waiting_reader_slot(waited);
@@ -85,18 +84,20 @@ async fn read_file(
     memory: Arc<Semaphore>,
     stats: Arc<ReaderStats>,
 ) -> Result<(), ReaderError> {
-    let read_chunk_size = (config.chunk_read_size_mb * 1024 * 1024) as usize; // In bytes
+    let read_chunk_size = (config.chunk_read_size_kb * 1024) as usize; // In bytes
 
     let open_path = Arc::clone(&path);
-    let (mut file, file_size, open_duration) = tokio::task::spawn_blocking(move || {
+    let (mut file, file_size, open_duration, metadata_duration) = tokio::task::spawn_blocking(move || {
         let start = Instant::now();
         let file = File::open(open_path)?;
         let open_duration = start.elapsed();
+        let start = Instant::now();
         let size = file.metadata()?.len() as usize;
-        Ok::<_, io::Error>((file, size, open_duration))
+        Ok::<_, io::Error>((file, size, open_duration, start.elapsed()))
     })
     .await??;
     stats.record_open(open_duration);
+    stats.record_metadata(metadata_duration);
 
     // Read only the file's size, so small files don't reserve a whole chunk or do an extra empty read
     let mut remaining = file_size;

@@ -7,12 +7,13 @@ pub struct Config {
     pub scanner_to_reader_channel_limit: usize,
 
     // Reader
-    pub chunk_read_size_mb: u64,
+    pub chunk_read_size_kb: u64,
     pub reader_threads: usize,
     pub reader_to_uploader_channel_limit: usize,
 
     // Uploader
     pub uploader_threads: usize,
+    pub upload_enabled: bool,
 
     pub max_memory_used_mb: usize,
     pub bandwidth_limit_mbps: u32,
@@ -39,7 +40,7 @@ impl Config {
             // Size of one chunk, which is one upload request. 1-2 MB are the fastest, 2 MB needs half the requests.
             // Range 1-4 MB: 4 MB is up to 5% slower. 8 MB and above is 12-25% slower on big files.
             // Files smaller than a chunk are not affected, so file size only matters for big files.
-            chunk_read_size_mb: 2,
+            chunk_read_size_kb: 4096, // 2 MB
             // Files read at the same time. Range 8-256, all the same speed.
             // 1 is as fast for big files but 30-80% slower for small files. 4096 is 10-30% slower for small files.
             reader_threads: 64,
@@ -49,16 +50,18 @@ impl Config {
             // Uploads at the same time. Range 32-64 fills the link (about 96 Mbps).
             // 8 is only enough for big files: small files stay at about 30 Mbps. 128 loses about 5%, 256 loses 9-43%.
             // File size matters: big files need few threads, small files need about 27 or more.
-            uploader_threads: 32,
+            uploader_threads: 64,
+            // false: chunks are not sent and count as uploaded right away. For measuring the scanner and reader alone
+            upload_enabled: false,
 
             // Data that is read but not uploaded yet. Not tuned: all tests used 512 MB or more, with no effect on speed.
             // It must hold about one chunk per uploader thread (32 x 2 MB = 64 MB) or the uploaders wait for data.
-            max_memory_used_mb: 512,
+            max_memory_used_mb: 16384,
             // Upload speed limit. 40 Mbps = 5 MB/s. The link itself tops out at about 96 Mbps, so use 96 or less.
             // At 50 Mbps or less the limit is the bottleneck and the other settings make no difference.
-            bandwidth_limit_mbps: 40,
+            bandwidth_limit_mbps: 100,
 
-            directory: "../../test-data/1GB/256MB",
+            directory: "../../test-data/100MB/16KB",
             sas_url_pool: &[
                 "https://pbdevengg.blob.core.windows.net/devarun/sas-1yr-20260827/blob-001.bin?sp=rcw&st=2026-08-27T14%3A14%3A24Z&se=2027-08-27T14%3A29%3A24Z&spr=https&sv=2021-08-06&sr=b&sig=wDwl7Jdrt%2FOf%2F0P2hkSlXlPq13sspu95sl%2FH8nZHg9c%3D",
                 "https://pbdevengg.blob.core.windows.net/devarun/sas-1yr-20260827/blob-002.bin?sp=rcw&st=2026-08-27T14%3A14%3A24Z&se=2027-08-27T14%3A29%3A24Z&spr=https&sv=2021-08-06&sr=b&sig=A5flaokIWr5XrKU%2FXMrfuyYiVFYVNtb6LkBIhOymwAw%3D",

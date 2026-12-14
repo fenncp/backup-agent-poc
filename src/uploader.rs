@@ -1,6 +1,6 @@
 use std::{sync::atomic::Ordering, time::Duration};
 
-use crate::{config::Config, helpers::{acquire, receive}, stats::UploaderStats, Chunk};
+use crate::{config::Config, helpers::acquire, stats::UploaderStats, Chunk};
 
 use reqwest::Client;
 use thiserror::Error;
@@ -33,8 +33,7 @@ pub async fn upload_files(
     let mut chunks_sent = 0;
 
     loop {
-        let (chunk, _) = receive(&mut rx).await;
-        let Some(Chunk { data, memory_permit, file_chunks_left }) = chunk else { break };
+        let Some(Chunk { data, memory_permit, file_chunks_left }) = rx.recv().await else { break };
 
         let (permit, waited) = acquire(&upload_slots, 1).await;
         stats.record_waiting_upload_slot(waited);
@@ -75,10 +74,11 @@ pub async fn upload_files(
 pub struct Uploader {
     client: Client,
     limiter: Arc<BandwidthLimiter>,
+    upload_enabled: bool,
 }
 
 impl Uploader {
-    pub fn new(max_idle: usize, bandwidth_limit_mbps: u32) -> Result<Self, UploaderError> {
+    pub fn new(max_idle: usize, bandwidth_limit_mbps: u32, upload_enabled: bool) -> Result<Self, UploaderError> {
         let client = Client::builder()
             .connect_timeout(Duration::from_secs(10))
             .tcp_keepalive(Duration::from_secs(60))
@@ -86,7 +86,7 @@ impl Uploader {
             .build()?;
 
         let limiter = BandwidthLimiter::new(bandwidth_limit_mbps);
-        Ok(Self { client, limiter })
+        Ok(Self { client, limiter, upload_enabled })
     }
 
     pub async fn upload_chunks(
@@ -96,7 +96,11 @@ impl Uploader {
         stats: &UploaderStats,
     ) -> Result<(), UploaderError> {
         stats.timer.start();
+        if !self.upload_enabled {
+            return Ok(());
+        }
         stats.record_limiter_wait(self.limiter.acquire(data.len()).await);
+        let body_size = data.len();
         let call_start = Instant::now();
         let response = self.client
             .put(sas_url)
@@ -104,7 +108,7 @@ impl Uploader {
             .body(data)
             .send()
             .await;
-        stats.record_network_call(call_start.elapsed());
+        stats.record_network_call(body_size, call_start.elapsed());
 
         response?.error_for_status()?;
         Ok(())
