@@ -5,7 +5,7 @@ use std::{sync::Arc, time::Duration};
 
 use tokio::{
     sync::{
-        mpsc::{self, error::SendError, Receiver, Sender},
+        mpsc::{error::SendError, Sender},
         OwnedSemaphorePermit, Semaphore,
     },
     time::Instant,
@@ -18,19 +18,6 @@ pub async fn acquire(semaphore: &Arc<Semaphore>, n: u32) -> (OwnedSemaphorePermi
     let start = Instant::now();
     let permit = semaphore.clone().acquire_many_owned(n).await.expect("Semaphore closed");
     (permit, Some(start.elapsed()))
-}
-
-// Receives the next item. The item is None when the channel is closed and empty.
-pub async fn receive<T>(rx: &mut Receiver<T>) -> (Option<T>, Option<Duration>) {
-    match rx.try_recv() {
-        Ok(item) => (Some(item), None),
-        Err(mpsc::error::TryRecvError::Disconnected) => (None, None),
-        Err(mpsc::error::TryRecvError::Empty) => {
-            let start = Instant::now();
-            let item = rx.recv().await;
-            (item, Some(start.elapsed()))
-        }
-    }
 }
 
 // Sends an item. Fails if the channel is closed.

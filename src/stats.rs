@@ -17,15 +17,13 @@ impl Stats {
         self.print_time_per_file();
     }
 
-    // The per file work and wait times of each stage, the same numbers as in the stage stats.
-    // Times are added over parallel threads, so they can add up to more than a file really took
+    // The per file work and wait times of the reader and uploader, the same numbers as in their stats.
+    // Times are added over parallel threads, so they can add up to more than a file really took.
+    // The scanner is not here: its work is per directory, so a per file time would mislead
     fn print_time_per_file(&self) {
-        let (scan, scan_wait) = self.scanner.per_file();
         let (read, read_wait) = self.reader.per_file();
         let (upload, upload_wait) = self.uploader.per_file();
         let rows = [
-            ("Scanner: file system calls", scan),
-            ("Scanner: waits", scan_wait),
             ("Reader: read time", read),
             ("Reader: waits", read_wait),
             ("Uploader: network calls", upload),
@@ -121,9 +119,12 @@ pub struct ScannerStats {
     pub total_files: AtomicU64,
     pub total_bytes: AtomicU64,
     pub timer: StageTimer,
-    // Time of the file system calls only (read_dir, its entries, metadata), and how many calls
+    // Time of read_dir only (reading the directory listing), and how many calls
     pub scan_work_ns: AtomicU64,
     pub io_calls: AtomicU64,
+    // Time and number of the metadata calls, one per file
+    pub metadata_time_ns: AtomicU64,
+    pub metadata_calls: AtomicU64,
     // The loop in scan_files (single task, so real time)
     pub free_thread_wait_ns: AtomicU64,
     pub free_thread_waits: AtomicU64,
@@ -188,6 +189,11 @@ impl ScannerStats {
         self.io_calls.fetch_add(io_calls, Ordering::Relaxed);
     }
 
+    pub fn record_metadata(&self, duration: Duration) {
+        self.metadata_calls.fetch_add(1, Ordering::Relaxed);
+        add(&self.metadata_time_ns, duration);
+    }
+
     pub fn record_directory_found(&self) {
         self.directories_found.fetch_add(1, Ordering::Relaxed);
     }
@@ -216,43 +222,31 @@ impl ScannerStats {
         secs(&self.free_thread_wait_ns) + secs(&self.directory_send_wait_ns) + secs(&self.files_send_wait_ns)
     }
 
-    // (scan time, wait time) per file
-    pub fn per_file(&self) -> (f64, f64) {
-        let files = count(&self.total_files);
-        (per(secs(&self.scan_work_ns), files), per(self.wait_time(), files))
-    }
-
     pub fn print(&self, directory: &str) {
         let total = self.timer.elapsed().as_secs_f64();
         let files = count(&self.total_files);
         let directories = count(&self.directories_found);
-        let bytes = count(&self.total_bytes);
-
-        let scan_time = secs(&self.scan_work_ns);
-        let wait_time = self.wait_time();
-        let rate = |amount: f64| if scan_time > 0.0 { amount / scan_time } else { 0.0 };
-        let (scan_per_file, wait_per_file) = self.per_file();
-        let share = |t: f64| if scan_per_file + wait_per_file > 0.0 { t / (scan_per_file + wait_per_file) * 100.0 } else { 0.0 };
+        let read_dir_time = secs(&self.scan_work_ns);
+        let read_dir_calls = count(&self.io_calls);
+        let metadata_time = secs(&self.metadata_time_ns);
+        let metadata_calls = count(&self.metadata_calls);
 
         println!("\n================== SCANNER STATS ==================");
         println!("Root directory:                       {directory}");
         println!("Active time:                          {total:.2}s");
-        println!("Found:                                {directories} directories, {files} files ({:.2} MB)", mib(bytes));
+        println!("Found:                                {directories} directories, {files} files ({:.2} MB)", mib(count(&self.total_bytes)));
 
         // Added over all scan threads running in parallel
-        println!("\nScan time (file system calls only):");
-        println!("  Total:                              {scan_time:.2}s");
-        println!("  Per file:                           {:.3} ms ({:.0}% of file time)", scan_per_file * 1000.0, share(scan_per_file));
-        // One read_dir per directory and one metadata call per file
-        println!("  IOPS (read_dir + metadata calls/s): {:.0}", rate(count(&self.io_calls) as f64));
-        println!("  Throughput:                         {:.1} MB/s", rate(mib(bytes)));
+        println!("\nScan time (no waits, all directories):");
+        print_time("Read dir", "directory", read_dir_time, read_dir_calls);
+        print_time("Metadata", "file", metadata_time, metadata_calls);
+        println!("  Total:                              {:.2}s", read_dir_time + metadata_time);
 
-        println!("\nWaits (count, total time):");
-        println!("  Waiting for free scan thread:       {} times  {:.2}s", count(&self.free_thread_waits), secs(&self.free_thread_wait_ns));
-        println!("  Waiting for sending directory:      {} times  {:.2}s", count(&self.directory_send_waits), secs(&self.directory_send_wait_ns));
-        println!("  Waiting for sending file:           {} times  {:.2}s", count(&self.files_send_waits), secs(&self.files_send_wait_ns));
-        println!("  Total:                              {wait_time:.2}s");
-        println!("  Per file:                           {:.3} ms ({:.0}% of file time)", wait_per_file * 1000.0, share(wait_per_file));
+        println!("\nWaits (average per wait):");
+        print_wait("Waiting for free scan thread", &self.free_thread_waits, &self.free_thread_wait_ns);
+        print_wait("Waiting for sending directory", &self.directory_send_waits, &self.directory_send_wait_ns);
+        print_wait("Waiting for sending file", &self.files_send_waits, &self.files_send_wait_ns);
+        println!("  Total:                              {:.2}s", self.wait_time());
         println!("===================================================\n");
     }
 }
@@ -264,8 +258,12 @@ pub struct ReaderStats {
     pub failed_files: AtomicU64,
     pub total_bytes_read: AtomicU64,
     pub total_chunks_read: AtomicU64,
-    // Open + read, without waits. Added over all readers running in parallel
-    pub total_read_time_ns: AtomicU64,
+    // File open and data read, without waits. Added over all readers running in parallel
+    pub open_time_ns: AtomicU64,
+    pub files_opened: AtomicU64,
+    pub read_time_ns: AtomicU64,
+    // Time of the metadata call that gets the file size
+    pub metadata_time_ns: AtomicU64,
     // Waits, and how many times a wait actually happened (not free right away)
     pub channel_send_wait_ns: AtomicU64,
     pub memory_wait_ns: AtomicU64,
@@ -276,14 +274,19 @@ pub struct ReaderStats {
 }
 
 impl ReaderStats {
+    // Open + metadata + read
+    fn work_time(&self) -> f64 {
+        secs(&self.open_time_ns) + secs(&self.metadata_time_ns) + secs(&self.read_time_ns)
+    }
+
     fn wait_time(&self) -> f64 {
         secs(&self.waiting_reader_slot_ns) + secs(&self.memory_wait_ns) + secs(&self.channel_send_wait_ns)
     }
 
-    // (read time, wait time) per completed file
+    // (read time, wait time) per file. Failed files are counted too, as their time is recorded
     pub fn per_file(&self) -> (f64, f64) {
-        let files = count(&self.completed_files);
-        (per(secs(&self.total_read_time_ns), files), per(self.wait_time(), files))
+        let files = count(&self.completed_files) + count(&self.failed_files);
+        (per(self.work_time(), files), per(self.wait_time(), files))
     }
 
     pub fn record_file_completed(&self) {
@@ -295,14 +298,20 @@ impl ReaderStats {
     }
 
     pub fn record_open(&self, duration: Duration) {
-        add(&self.total_read_time_ns, duration);
+        self.timer.start();
+        self.files_opened.fetch_add(1, Ordering::Relaxed);
+        add(&self.open_time_ns, duration);
+    }
+
+    pub fn record_metadata(&self, duration: Duration) {
+        add(&self.metadata_time_ns, duration);
     }
 
     pub fn record_read(&self, bytes: usize, duration: Duration) {
         self.timer.start();
         self.total_bytes_read.fetch_add(bytes as u64, Ordering::Relaxed);
         self.total_chunks_read.fetch_add(1, Ordering::Relaxed);
-        add(&self.total_read_time_ns, duration);
+        add(&self.read_time_ns, duration);
     }
 
     // The record_*_wait functions take None when there was no wait
@@ -324,8 +333,9 @@ impl ReaderStats {
         let bytes_read = self.total_bytes_read.load(Ordering::Relaxed);
         let reads = self.total_chunks_read.load(Ordering::Relaxed);
 
-        let read_time = secs(&self.total_read_time_ns);
+        let read_time = secs(&self.read_time_ns);
         let wait_time = self.wait_time();
+        // Data read only, the open time is not part of it
         let rate = |amount: f64| if read_time > 0.0 { amount / read_time } else { 0.0 };
 
         println!("\n================== READER STATS ===================");
@@ -336,18 +346,23 @@ impl ReaderStats {
         let (read_per_file, wait_per_file) = self.per_file();
         let share = |t: f64| if read_per_file + wait_per_file > 0.0 { t / (read_per_file + wait_per_file) * 100.0 } else { 0.0 };
 
-        println!("\nRead time (no waits):");
-        println!("  Total:                             {read_time:.2}s");
-        println!("  Per file:                          {:.1} ms ({:.0}% of file time)", read_per_file * 1000.0, share(read_per_file));
+        // Added over all files and readers. Open and metadata happen once per file, read once per chunk
+        let opens = count(&self.files_opened);
+        println!("\nRead time (no waits, all files):");
+        print_time("File open", "open", secs(&self.open_time_ns), opens);
+        print_time("Metadata", "call", secs(&self.metadata_time_ns), opens);
+        print_time("Data read", "read", read_time, reads);
+        println!("  Total:                             {:.2}s", self.work_time());
+        println!("  Per file:                          {:.3} ms ({:.0}% of file time)", read_per_file * 1000.0, share(read_per_file));
         println!("  Throughput:                        {:.1} MB/s", rate(mib(bytes_read)));
         println!("  IOPS:                              {:.1} reads/s", rate(reads as f64));
 
-        println!("\nWaits (count, total time):");
-        println!("  Reader thread:                     {} times  {:.2}s", count(&self.reader_slot_waits), secs(&self.waiting_reader_slot_ns));
-        println!("  Memory:                            {} times  {:.2}s", count(&self.memory_waits), secs(&self.memory_wait_ns));
-        println!("  Channel send:                      {} times  {:.2}s", count(&self.channel_send_waits), secs(&self.channel_send_wait_ns));
+        println!("\nWaits (average per wait):");
+        print_wait("Reader thread", &self.reader_slot_waits, &self.waiting_reader_slot_ns);
+        print_wait("Memory", &self.memory_waits, &self.memory_wait_ns);
+        print_wait("Channel send", &self.channel_send_waits, &self.channel_send_wait_ns);
         println!("  Total:                             {wait_time:.2}s");
-        println!("  Per file:                          {:.1} ms ({:.0}% of file time)", wait_per_file * 1000.0, share(wait_per_file));
+        println!("  Per file:                          {:.3} ms ({:.0}% of file time)", wait_per_file * 1000.0, share(wait_per_file));
         println!("===================================================\n");
     }
 }
@@ -361,6 +376,9 @@ pub struct UploaderStats {
     pub failed_uploads: AtomicU64,
     // Added over all uploads running in parallel
     pub total_network_call_time_ns: AtomicU64,
+    // Body size and number of all requests, failed ones too, so they match the time above
+    pub bytes_sent: AtomicU64,
+    pub requests: AtomicU64,
     // Main loop waiting for a free upload thread (single task, so real time)
     pub waiting_upload_slot_ns: AtomicU64,
     pub upload_slot_waits: AtomicU64,
@@ -389,7 +407,9 @@ impl UploaderStats {
     }
 
     // Time of the HTTP request only (limiter wait is recorded separately)
-    pub fn record_network_call(&self, duration: Duration) {
+    pub fn record_network_call(&self, body_size: usize, duration: Duration) {
+        self.bytes_sent.fetch_add(body_size as u64, Ordering::Relaxed);
+        self.requests.fetch_add(1, Ordering::Relaxed);
         add(&self.total_network_call_time_ns, duration);
     }
 
@@ -416,7 +436,6 @@ impl UploaderStats {
         // Includes the time of failed requests too
         let upload_time = secs(&self.total_network_call_time_ns);
         let wait_time = self.wait_time();
-        let rate = |amount: f64| if upload_time > 0.0 { amount / upload_time } else { 0.0 };
         let (upload_per_file, wait_per_file) = self.per_file();
         let share = |t: f64| if upload_per_file + wait_per_file > 0.0 { t / (upload_per_file + wait_per_file) * 100.0 } else { 0.0 };
 
@@ -429,18 +448,29 @@ impl UploaderStats {
 
         // Added over all uploads running in parallel
         println!("\nUpload time (network calls only):");
-        println!("  Total:                              {upload_time:.2}s");
-        println!("  Per file:                           {:.1} ms ({:.0}% of file time)", upload_per_file * 1000.0, share(upload_per_file));
-        println!("  Throughput:                         {:.1} MB/s", rate(mib(bytes)));
-        println!("  IOPS (requests/s):                  {:.1}", rate((chunks + failed) as f64));
+        print_time("Request", "request", upload_time, count(&self.requests));
+        let speed = if upload_time > 0.0 { count(&self.bytes_sent) as f64 * 8.0 / 1e6 / upload_time } else { 0.0 };
+        println!("  Speed per request:                  {speed:.1} Mbps");
+        println!("  Per file:                           {:.3} ms ({:.0}% of file time)", upload_per_file * 1000.0, share(upload_per_file));
 
-        println!("\nWaits (count, total time):");
-        println!("  Waiting for free upload thread:     {} times  {:.2}s", count(&self.upload_slot_waits), secs(&self.waiting_upload_slot_ns));
-        println!("  Waiting for bandwidth limit:        {} times  {:.2}s", count(&self.limiter_waits), secs(&self.limiter_wait_ns));
+        println!("\nWaits (average per wait):");
+        print_wait("Waiting for free upload thread", &self.upload_slot_waits, &self.waiting_upload_slot_ns);
+        print_wait("Waiting for bandwidth limit", &self.limiter_waits, &self.limiter_wait_ns);
         println!("  Total:                              {wait_time:.2}s");
-        println!("  Per file:                           {:.1} ms ({:.0}% of file time)", wait_per_file * 1000.0, share(wait_per_file));
+        println!("  Per file:                           {:.3} ms ({:.0}% of file time)", wait_per_file * 1000.0, share(wait_per_file));
         println!("===================================================\n");
     }
+}
+
+// "  Name:   0.925 ms per <unit> (1.20s total)"
+fn print_time(name: &str, unit: &str, time: f64, calls: u64) {
+    println!("  {:<36}{:.3} ms per {unit} ({time:.2}s total)", format!("{name}:"), per(time, calls) * 1000.0);
+}
+
+// "  Name:   2.591 ms per wait (3049 times, 7.90s total)"
+fn print_wait(name: &str, waits: &AtomicU64, time: &AtomicU64) {
+    let (waits, time) = (count(waits), secs(time));
+    println!("  {:<36}{:.3} ms per wait ({waits} times, {time:.2}s total)", format!("{name}:"), per(time, waits) * 1000.0);
 }
 
 pub(crate) fn mib(bytes: u64) -> f64 {

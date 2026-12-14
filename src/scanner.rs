@@ -54,7 +54,7 @@ pub async fn scan_files(config: Arc<Config>, files_tx: Sender<FileJob>, stats: A
     stats.timer.finish();
 }
 
-// Scan time is only the file system calls: reading the directory listing and each file's metadata
+// Scan time is only read_dir: reading the directory listing
 fn scan_directory(directory: &Path, directories_tx: &Sender<PathBuf>, files_tx: &Sender<FileJob>, stats: &ScannerStats) {
     let start = Instant::now();
     // collect() reads the whole listing here, so it is part of this time
@@ -78,7 +78,7 @@ fn scan_directory(directory: &Path, directories_tx: &Sender<PathBuf>, files_tx: 
         } else if file_type.is_file() {
             let start = Instant::now();
             let metadata = entry.metadata();
-            stats.record_scan_work(start.elapsed(), 1);
+            stats.record_metadata(start.elapsed());
             let Ok(metadata) = metadata else { continue };
             let file = FileJob { path: entry.path().into() };
 
