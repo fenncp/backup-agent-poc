@@ -37,7 +37,7 @@ const SCENARIOS: &[(&str, &str, usize, bool)] = &[
 
 #[derive(Clone, Copy)]
 struct Settings {
-    chunk_read_size_mb: u64,
+    chunk_read_size_kb: u64,
     reader_threads: usize,
     reader_to_uploader_channel_limit: usize,
     uploader_threads: usize,
@@ -49,7 +49,7 @@ struct Settings {
 
 // The current config.rs values
 const BASE: Settings = Settings {
-    chunk_read_size_mb: 4,
+    chunk_read_size_kb: 4096,
     reader_threads: 64,
     reader_to_uploader_channel_limit: 16,
     uploader_threads: 64,
@@ -64,7 +64,7 @@ type Tunable = (&'static str, bool, &'static [usize], fn(&mut Settings, usize));
 
 // Memory (4096 MB) and bandwidth (uncapped) stay fixed
 const TUNABLES: &[Tunable] = &[
-    ("chunk_read_size_mb", false, &[1, 2, 4, 8, 16, 32], |s, v| s.chunk_read_size_mb = v as u64),
+    ("chunk_read_size_kb", false, &[1024, 2048, 4096, 8192, 16384, 32768], |s, v| s.chunk_read_size_kb = v as u64),
     ("reader_threads", false, &[8, 16, 32, 64, 128, 256], |s, v| s.reader_threads = v),
     ("reader_to_uploader_channel_limit", false, &[1, 4, 16, 64, 256, 1024], |s, v| s.reader_to_uploader_channel_limit = v),
     ("uploader_threads", false, &[4, 8, 16, 32, 64, 128, 256], |s, v| s.uploader_threads = v),
@@ -91,10 +91,11 @@ fn variations(tunables: &[Tunable], scanner: bool) -> Vec<(String, Settings)> {
 
 fn config(settings: Settings, directory: &'static str, url: &'static str, bandwidth_mbps: u32) -> Arc<Config> {
     Arc::new(Config {
-        chunk_read_size_mb: settings.chunk_read_size_mb,
+        chunk_read_size_kb: settings.chunk_read_size_kb,
         reader_threads: settings.reader_threads,
         reader_to_uploader_channel_limit: settings.reader_to_uploader_channel_limit,
         uploader_threads: settings.uploader_threads,
+        upload_enabled: true,
         max_memory_used_mb: settings.max_memory_used_mb,
         scanner_to_reader_channel_limit: settings.scanner_to_reader_channel_limit,
         scanner_threads: settings.scanner_threads,
@@ -151,8 +152,8 @@ const RESULTS_FILE: &str = "data/sweep_results.csv";
 
 fn describe(s: Settings) -> String {
     format!(
-        "chunk {} MB, readers {}, reader->uploader channel {}, uploaders {}, scanner->reader channel {}, scanner threads {}, scanner channel {}",
-        s.chunk_read_size_mb, s.reader_threads, s.reader_to_uploader_channel_limit, s.uploader_threads, s.scanner_to_reader_channel_limit, s.scanner_threads, s.scanner_channel_limit
+        "chunk {} KB, readers {}, reader->uploader channel {}, uploaders {}, scanner->reader channel {}, scanner threads {}, scanner channel {}",
+        s.chunk_read_size_kb, s.reader_threads, s.reader_to_uploader_channel_limit, s.uploader_threads, s.scanner_to_reader_channel_limit, s.scanner_threads, s.scanner_channel_limit
     )
 }
 
@@ -241,7 +242,7 @@ fn save_row(table: &Table, label: &str, s: Settings, result: &Result<(f64, Run),
             ("value", value.to_string()),
             ("runs", table.runs.to_string()),
             ("status", status.to_string()),
-            ("chunk_read_size_mb", s.chunk_read_size_mb.to_string()),
+            ("chunk_read_size_kb", s.chunk_read_size_kb.to_string()),
             ("reader_threads", s.reader_threads.to_string()),
             ("reader_to_uploader_channel_limit", s.reader_to_uploader_channel_limit.to_string()),
             ("uploader_threads", s.uploader_threads.to_string()),
@@ -311,7 +312,7 @@ fn local_extremes() {
 #[ignore]
 fn local_full() {
     const FULL: &[Tunable] = &[
-        ("chunk_read_size_mb", false, &[1, 2, 4, 8, 16, 32, 64], |s, v| s.chunk_read_size_mb = v as u64),
+        ("chunk_read_size_kb", false, &[1024, 2048, 4096, 8192, 16384, 32768, 65536], |s, v| s.chunk_read_size_kb = v as u64),
         ("reader_threads", false, &[1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024], |s, v| s.reader_threads = v),
         ("reader_to_uploader_channel_limit", false, &[1, 2, 4, 16, 64, 256, 1024, 4096], |s, v| s.reader_to_uploader_channel_limit = v),
         ("uploader_threads", false, &[1, 2, 4, 8, 16, 24, 32, 48, 64, 96, 128, 256, 512], |s, v| s.uploader_threads = v),
@@ -353,10 +354,10 @@ fn local_grid() {
         ("Mixed/512B", "../../test-data/Mixed/512B"),
     ];
     let mut grid = vec![("BASE".to_string(), BASE)];
-    for chunk in [1, 2, 4, 8, 16] {
+    for chunk in [1024, 2048, 4096, 8192, 16384] {
         for uploaders in [4, 8, 16, 32, 64, 128] {
             for readers in [8, 64, 256] {
-                let settings = Settings { chunk_read_size_mb: chunk, uploader_threads: uploaders, reader_threads: readers, ..BASE };
+                let settings = Settings { chunk_read_size_kb: chunk, uploader_threads: uploaders, reader_threads: readers, ..BASE };
                 grid.push((format!("grid {chunk}/{uploaders}/{readers}"), settings));
             }
         }
@@ -377,7 +378,7 @@ fn local_grid() {
 }
 
 const BANDWIDTH_TUNABLES: &[Tunable] = &[
-    ("chunk_read_size_mb", false, &[1, 2, 4, 8, 16], |s, v| s.chunk_read_size_mb = v as u64),
+    ("chunk_read_size_kb", false, &[1024, 2048, 4096, 8192, 16384], |s, v| s.chunk_read_size_kb = v as u64),
     ("uploader_threads", false, &[16, 32, 64, 128, 256], |s, v| s.uploader_threads = v),
 ];
 
@@ -410,7 +411,7 @@ fn local_bandwidth() {
 // The real Azure URLs from Config::new() with the given settings
 fn real_config(settings: Settings, directory: &'static str, bandwidth_mbps: u32) -> Arc<Config> {
     let mut config = Config::new();
-    config.chunk_read_size_mb = settings.chunk_read_size_mb;
+    config.chunk_read_size_kb = settings.chunk_read_size_kb;
     config.reader_threads = settings.reader_threads;
     config.reader_to_uploader_channel_limit = settings.reader_to_uploader_channel_limit;
     config.uploader_threads = settings.uploader_threads;
@@ -433,7 +434,7 @@ fn real_bandwidth() {
     // (name, folder). 100 files, 6,400 small files
     const FOLDERS: &[(&str, &str)] = &[("100MB/1MB", "../../test-data/100MB/1MB"), ("Mixed/16KB", "../../test-data/Mixed/16KB")];
     const TRIED: &[Tunable] = &[
-        ("chunk_read_size_mb", false, &[1, 2, 8], |s, v| s.chunk_read_size_mb = v as u64),
+        ("chunk_read_size_kb", false, &[1024, 2048, 8192], |s, v| s.chunk_read_size_kb = v as u64),
         ("uploader_threads", false, &[8, 32, 128, 256], |s, v| s.uploader_threads = v),
     ];
 
@@ -460,7 +461,7 @@ fn real_bandwidth_more() {
             &[50, 100, 200],
             1,
             &[
-                ("chunk_read_size_mb", false, &[1, 2, 8, 32], |s, v| s.chunk_read_size_mb = v as u64),
+                ("chunk_read_size_kb", false, &[1024, 2048, 8192, 32768], |s, v| s.chunk_read_size_kb = v as u64),
                 ("uploader_threads", false, &[8, 32, 128], |s, v| s.uploader_threads = v),
             ],
         ),
@@ -497,7 +498,7 @@ fn real_limited() {
         ("Mixed/1KB", "../../test-data/Mixed/1KB"),
     ];
     const TRIED: &[Tunable] = &[
-        ("chunk_read_size_mb", false, &[1, 2, 8, 32], |s, v| s.chunk_read_size_mb = v as u64),
+        ("chunk_read_size_kb", false, &[1024, 2048, 8192, 32768], |s, v| s.chunk_read_size_kb = v as u64),
         ("uploader_threads", false, &[4, 8, 16, 64, 128], |s, v| s.uploader_threads = v),
         ("reader_threads", false, &[8, 256], |s, v| s.reader_threads = v),
     ];

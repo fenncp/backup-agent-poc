@@ -41,7 +41,7 @@ fn reader_stats_add_up() {
 
     assert_eq!(stats.total_bytes_read.load(Ordering::Relaxed), 1500);
     assert_eq!(stats.total_chunks_read.load(Ordering::Relaxed), 2);
-    assert_eq!(stats.total_read_time_ns.load(Ordering::Relaxed), 30_000_000);
+    assert_eq!(stats.read_time_ns.load(Ordering::Relaxed), 30_000_000);
     assert_eq!(stats.completed_files.load(Ordering::Relaxed), 1);
     assert_eq!(stats.failed_files.load(Ordering::Relaxed), 2);
     assert_eq!(stats.memory_waits.load(Ordering::Relaxed), 1);
@@ -55,7 +55,7 @@ fn uploader_stats_add_up() {
     stats.record_upload(2000);
     stats.record_upload(1000);
     stats.record_upload_failure();
-    stats.record_network_call(Duration::from_millis(40));
+    stats.record_network_call(100, Duration::from_millis(40));
     stats.record_limiter_wait(Some(Duration::from_millis(10)));
     stats.record_limiter_wait(None);
     stats.record_waiting_upload_slot(None);

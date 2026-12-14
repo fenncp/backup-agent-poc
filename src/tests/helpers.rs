@@ -25,28 +25,6 @@ async fn acquire_waits_until_permits_are_released() {
 }
 
 #[tokio::test]
-async fn receive_is_immediate_when_an_item_is_ready_and_none_when_closed() {
-    let (tx, mut rx) = mpsc::channel(2);
-    tx.send(1).await.unwrap();
-    assert_eq!(receive(&mut rx).await, (Some(1), None));
-
-    drop(tx);
-    assert_eq!(receive(&mut rx).await, (None, None));
-}
-
-#[tokio::test]
-async fn receive_reports_the_wait() {
-    let (tx, mut rx) = mpsc::channel(2);
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        tx.send(7).await.unwrap();
-    });
-    let (item, waited) = receive(&mut rx).await;
-    assert_eq!(item, Some(7));
-    assert!(waited.expect("should have waited") >= Duration::from_millis(40));
-}
-
-#[tokio::test]
 async fn send_waits_only_when_the_channel_is_full() {
     let (tx, mut rx) = mpsc::channel(1);
     assert!(send(&tx, 1).await.unwrap().is_none());

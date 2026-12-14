@@ -54,10 +54,11 @@ pub(super) fn run_benchmark(case: Case, scenario: Scenario) {
     let _lock = BENCHMARK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
 
     let config = Arc::new(Config {
-        chunk_read_size_mb: case.data_read_size_mb,
+        chunk_read_size_kb: case.data_read_size_mb * 1024,
         reader_threads: case.reader_threads,
         reader_to_uploader_channel_limit: case.reader_channel_limit,
         uploader_threads: case.uploader_threads,
+        upload_enabled: true,
         scanner_threads: case.scanner_threads,
         scanner_channel_limit: case.scanner_channel_limit,
         scanner_to_reader_channel_limit: 1024,
