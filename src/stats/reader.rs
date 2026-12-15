@@ -50,7 +50,6 @@ impl ReaderStats {
     }
 
     pub fn record_open(&self, duration: Duration) {
-        self.timer.start();
         self.files_opened.fetch_add(1, Ordering::Relaxed);
         add(&self.open_time_ns, duration);
     }
@@ -60,7 +59,6 @@ impl ReaderStats {
     }
 
     pub fn record_read(&self, bytes: usize, duration: Duration) {
-        self.timer.start();
         self.total_bytes_read.fetch_add(bytes as u64, Ordering::Relaxed);
         self.total_chunks_read.fetch_add(1, Ordering::Relaxed);
         add(&self.read_time_ns, duration);

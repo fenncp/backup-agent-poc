@@ -86,6 +86,8 @@ async fn read_file(
 ) -> Result<(), ReaderError> {
     let read_chunk_size = (config.chunk_read_size_kb * 1024) as usize; // In bytes
 
+    // The reader stage starts with its first file open (only the first call sets the time)
+    stats.timer.start();
     let open_path = Arc::clone(&path);
     let (mut file, file_size, open_duration, metadata_duration) = tokio::task::spawn_blocking(move || {
         let start = Instant::now();

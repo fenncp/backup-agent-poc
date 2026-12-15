@@ -1,5 +1,5 @@
 use super::StageTimer;
-use super::common::{add, add_wait, count, mib, per, print_time, print_wait, secs};
+use super::common::{add, add_wait, count, mib, per, print_wait, secs};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -72,8 +72,6 @@ impl UploaderStats {
         // Includes the time of failed requests too
         let upload_time = secs(&self.total_network_call_time_ns);
         let wait_time = self.wait_time();
-        let (upload_per_file, wait_per_file) = self.per_file();
-        let share = |t: f64| if upload_per_file + wait_per_file > 0.0 { t / (upload_per_file + wait_per_file) * 100.0 } else { 0.0 };
 
         println!("\n================== UPLOADER STATS =================");
         println!("Active time:                          {total:.2}s");
@@ -83,17 +81,19 @@ impl UploaderStats {
         println!("Overall throughput:                   {:.1} Mbps", if total > 0.0 { bytes as f64 * 8.0 / 1e6 / total } else { 0.0 });
 
         // Added over all uploads running in parallel
-        println!("\nUpload time (network calls only):");
-        print_time("Request", "request", upload_time, count(&self.requests));
+        // One request carries one chunk, or a batch of chunks with batch uploads
+        let requests = count(&self.requests);
+        // Throughput of one request = data sent / summed request time
         let speed = if upload_time > 0.0 { count(&self.bytes_sent) as f64 * 8.0 / 1e6 / upload_time } else { 0.0 };
-        println!("  Speed per request:                  {speed:.1} Mbps");
-        println!("  Per file:                           {:.3} ms ({:.0}% of file time)", upload_per_file * 1000.0, share(upload_per_file));
+        println!("\nUpload time (network calls only, no waits):");
+        println!("  Time per request:                   {:.3} ms ({upload_time:.2}s total)", per(upload_time, requests) * 1000.0);
+        println!("  Throughput per request:             {speed:.1} Mbps");
+        println!("  Requests:                           {requests} ({:.1} chunks per request)", per((chunks + failed) as f64, requests));
 
         println!("\nWaits (average per wait):");
         print_wait("Waiting for free upload thread", &self.upload_slot_waits, &self.waiting_upload_slot_ns);
         print_wait("Waiting for bandwidth limit", &self.limiter_waits, &self.limiter_wait_ns);
         println!("  Total:                              {wait_time:.2}s");
-        println!("  Per file:                           {:.3} ms ({:.0}% of file time)", wait_per_file * 1000.0, share(wait_per_file));
         println!("===================================================\n");
     }
 }
