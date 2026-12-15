@@ -103,7 +103,7 @@ Pools the file size sweep, the 32MB chunk test (128 / 512 / 2048 KB) and the 8 a
 | 1 MB | 1,024 | 4,828.9 | 1.74 | 4 |
 | 2 MB | 1,797 | 7,277.3 | 1.90 | 16 |
 
-Per-request throughput = data / summed request time: the speed of one request, not the stage. Overall throughput ≈ per-request throughput × requests in flight (about 40–64). Below 16 KB each request takes about 35 ms whatever its size, so it carries little data. From 16 KB up the link is full, so per-request speed depends on how many requests share it: 2 MB has the fewest in flight, so each gets more. Data per request can be a little below the chunk size (506 KB for 512 KB, 1,797 KB for 2 MB): the test files are a few bytes over their nominal size, so each file ends with a tiny extra chunk.
+Per-request throughput = data / summed request time: the speed of one request, not the stage. Overall throughput ≈ per-request throughput × requests in flight. Below 16 KB each request takes about 35 ms whatever its size, so it carries little data. From 16 KB up the link is full, so per-request speed depends on how many requests share it: 2 MB has the fewest in flight, so each gets more. Data per request can be a little below the chunk size (506 KB for 512 KB, 1,797 KB for 2 MB): the test files are a few bytes over their nominal size, so each file ends with a tiny extra chunk.
 
 ## How to read the numbers
 
@@ -139,9 +139,7 @@ Per-request throughput = data / summed request time: the speed of one request, n
 |  | Overall throughput | 7.5 Mbps |
 |  | Request | 35.1 ms per request |
 |  | Speed per request | 0.12 Mbps |
-|  | Requests in flight (avg) | 63.9 |
 |  | Wait: upload thread / bandwidth limit | 111.82 / 0.00 s |
-|  | Failed chunks per run | 5, 0, 0, 3 (2 of 4 runs clean) |
 | **Time per file** | Reader: read | 0.096 ms |
 |  | Reader: waits | 35.4 ms |
 |  | Uploader: network calls | 35.1 ms |
@@ -172,9 +170,7 @@ Per-request throughput = data / summed request time: the speed of one request, n
 |  | Overall throughput | 14.8 Mbps |
 |  | Request | 35.5 ms per request |
 |  | Speed per request | 0.23 Mbps |
-|  | Requests in flight (avg) | 63.9 |
 |  | Wait: upload thread / bandwidth limit | 56.64 / 0.00 s |
-|  | Failed chunks per run | 17, 0, 7, 10 (1 of 4 runs clean) |
 | **Time per file** | Reader: read | 0.093 ms |
 |  | Reader: waits | 35.8 ms |
 |  | Uploader: network calls | 35.5 ms |
@@ -205,9 +201,7 @@ Per-request throughput = data / summed request time: the speed of one request, n
 |  | Overall throughput | 56.6 Mbps |
 |  | Request | 37.0 ms per request |
 |  | Speed per request | 0.89 Mbps |
-|  | Requests in flight (avg) | 63.8 |
 |  | Wait: upload thread / bandwidth limit | 14.72 / 0.08 s |
-|  | Failed chunks per run | 0, 0, 0, 0 (4 of 4 runs clean) |
 | **Time per file** | Reader: read | 0.074 ms |
 |  | Reader: waits | 37.1 ms |
 |  | Uploader: network calls | 37.0 ms |
@@ -238,9 +232,7 @@ Per-request throughput = data / summed request time: the speed of one request, n
 |  | Overall throughput | 92.8 Mbps |
 |  | Request | 86.8 ms per request |
 |  | Speed per request | 1.51 Mbps |
-|  | Requests in flight (avg) | 61.7 |
 |  | Wait: upload thread / bandwidth limit | 8.55 / 0.09 s |
-|  | Failed chunks per run | 0, 0, 0, 0 (4 of 4 runs clean) |
 | **Time per file** | Reader: read | 0.065 ms |
 |  | Reader: waits | 86.2 ms |
 |  | Uploader: network calls | 86.8 ms |
@@ -271,9 +263,7 @@ Per-request throughput = data / summed request time: the speed of one request, n
 |  | Overall throughput | 94.8 Mbps |
 |  | Request | 336.4 ms per request |
 |  | Speed per request | 1.56 Mbps |
-|  | Requests in flight (avg) | 60.9 |
 |  | Wait: upload thread / bandwidth limit | 8.21 / 0.04 s |
-|  | Failed chunks per run | 0, 0, 0, 0 (4 of 4 runs clean) |
 | **Time per file** | Reader: read | 0.074 ms |
 |  | Reader: waits | 323.3 ms |
 |  | Uploader: network calls | 336.4 ms |
@@ -304,9 +294,7 @@ Per-request throughput = data / summed request time: the speed of one request, n
 |  | Overall throughput | 96.2 Mbps |
 |  | Request | 663.1 ms per request |
 |  | Speed per request | 1.58 Mbps |
-|  | Requests in flight (avg) | 61.4 |
 |  | Wait: upload thread / bandwidth limit | 7.97 / 0.05 s |
-|  | Failed chunks per run | 0, 0, 0, 0 (4 of 4 runs clean) |
 | **Time per file** | Reader: read | 0.091 ms |
 |  | Reader: waits | 605.3 ms |
 |  | Uploader: network calls | 663.1 ms |
@@ -337,9 +325,7 @@ Per-request throughput = data / summed request time: the speed of one request, n
 |  | Overall throughput | 95.2 Mbps |
 |  | Request | 2,575.4 ms per request |
 |  | Speed per request | 1.63 Mbps |
-|  | Requests in flight (avg) | 58.2 |
 |  | Wait: upload thread / bandwidth limit | 7.10 / 0.11 s |
-|  | Failed chunks per run | 0, 0, 0, 0 (4 of 4 runs clean) |
 | **Time per file** | Reader: read | 0.242 ms |
 |  | Reader: waits | 1,604.6 ms |
 |  | Uploader: network calls | 2,575.4 ms |
@@ -370,9 +356,7 @@ Per-request throughput = data / summed request time: the speed of one request, n
 |  | Overall throughput | 91.4 Mbps |
 |  | Request | 4,828.9 ms per request |
 |  | Speed per request | 1.74 Mbps |
-|  | Requests in flight (avg) | 52.4 |
 |  | Wait: upload thread / bandwidth limit | 5.79 / 0.15 s |
-|  | Failed chunks per run | 0, 0, 0, 0 (4 of 4 runs clean) |
 | **Time per file** | Reader: read | 0.510 ms |
 |  | Reader: waits | 549.2 ms |
 |  | Uploader: network calls | 4,828.9 ms |
@@ -403,9 +387,7 @@ Per-request throughput = data / summed request time: the speed of one request, n
 |  | Overall throughput | 91.2 Mbps |
 |  | Request | 3,771.7 ms per request |
 |  | Speed per request | 2.37 Mbps |
-|  | Requests in flight (avg) | 38.9 |
 |  | Wait: upload thread / bandwidth limit | 0.41 / 0.21 s |
-|  | Failed chunks per run | 0, 0, 0, 0 (4 of 4 runs clean) |
 | **Time per file** | Reader: read | 0.929 ms |
 |  | Reader: waits | 46.7 ms |
 |  | Uploader: network calls | 6,951.8 ms |
@@ -436,9 +418,7 @@ Per-request throughput = data / summed request time: the speed of one request, n
 |  | Overall throughput | 92.3 Mbps |
 |  | Request | 5,919.4 ms per request |
 |  | Speed per request | 2.27 Mbps |
-|  | Requests in flight (avg) | 40.7 |
 |  | Wait: upload thread / bandwidth limit | 0.27 / 0.21 s |
-|  | Failed chunks per run | 0, 0, 0, 0 (4 of 4 runs clean) |
 | **Time per file** | Reader: read | 2.824 ms |
 |  | Reader: waits | 0.0 ms |
 |  | Uploader: network calls | 29,597.0 ms |
@@ -469,9 +449,7 @@ Per-request throughput = data / summed request time: the speed of one request, n
 |  | Overall throughput | 93.1 Mbps |
 |  | Request | 8,556.1 ms per request |
 |  | Speed per request | 1.87 Mbps |
-|  | Requests in flight (avg) | 49.8 |
 |  | Wait: upload thread / bandwidth limit | 1.23 / 0.11 s |
-|  | Failed chunks per run | 0, 0, 0, 0 (4 of 4 runs clean) |
 | **Time per file** | Reader: read | 6.717 ms |
 |  | Reader: waits | 0.0 ms |
 |  | Uploader: network calls | 143,313.9 ms |

@@ -44,11 +44,11 @@ Batch uploads (512 KB) runs. The one request per chunk numbers are in the per-fi
 
 With batching, every file size uploads at the link speed. Without it, speed falls below 16 KB because each request has a fixed cost of about 35 ms.
 
-### File size vs number of requests
+### File size vs total time
 
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 420" width="760" height="420"><rect width="760" height="420" rx="8" fill="#ffffff" stroke="#e7e7e7"/><text x="16.0" y="26.0" fill="#191919" font-size="14" text-anchor="start" font-family="-apple-system,system-ui,sans-serif" font-weight="600">File size vs number of requests (about 100 MB per file size)</text><text x="16.0" y="44.0" fill="#666666" font-size="11" text-anchor="start" font-family="-apple-system,system-ui,sans-serif" >One request per chunk vs batch uploads (512 KB). Fewer requests = less fixed cost per request.</text><line x1="16" x2="30" y1="58" y2="58" stroke="#257de0" stroke-width="2"/><text x="36.0" y="62.0" fill="#666666" font-size="11" text-anchor="start" font-family="-apple-system,system-ui,sans-serif" >Batch uploads, 512 KB</text><line x1="176.20000000000002" x2="190.20000000000002" y1="58" y2="58" stroke="#f47230" stroke-width="2"/><text x="196.2" y="62.0" fill="#666666" font-size="11" text-anchor="start" font-family="-apple-system,system-ui,sans-serif" >One request per chunk</text><line x1="70" x2="730" y1="364.0" y2="364.0" stroke="#c2c2c2"/><text x="62.0" y="368.0" fill="#666666" font-size="11" text-anchor="end" font-family="-apple-system,system-ui,sans-serif" >10</text><line x1="70" x2="730" y1="305.2" y2="305.2" stroke="#e7e7e7"/><text x="62.0" y="309.2" fill="#666666" font-size="11" text-anchor="end" font-family="-apple-system,system-ui,sans-serif" >100</text><line x1="70" x2="730" y1="246.4" y2="246.4" stroke="#e7e7e7"/><text x="62.0" y="250.4" fill="#666666" font-size="11" text-anchor="end" font-family="-apple-system,system-ui,sans-serif" >1,000</text><line x1="70" x2="730" y1="187.6" y2="187.6" stroke="#e7e7e7"/><text x="62.0" y="191.6" fill="#666666" font-size="11" text-anchor="end" font-family="-apple-system,system-ui,sans-serif" >10,000</text><line x1="70" x2="730" y1="128.8" y2="128.8" stroke="#e7e7e7"/><text x="62.0" y="132.8" fill="#666666" font-size="11" text-anchor="end" font-family="-apple-system,system-ui,sans-serif" >100,000</text><line x1="70" x2="730" y1="70.0" y2="70.0" stroke="#e7e7e7"/><text x="62.0" y="74.0" fill="#666666" font-size="11" text-anchor="end" font-family="-apple-system,system-ui,sans-serif" >1,000,000</text><text x="70.0" y="382.0" fill="#666666" font-size="11" text-anchor="middle" font-family="-apple-system,system-ui,sans-serif" >512B</text><text x="193.8" y="382.0" fill="#666666" font-size="11" text-anchor="middle" font-family="-apple-system,system-ui,sans-serif" >4KB</text><text x="276.2" y="382.0" fill="#666666" font-size="11" text-anchor="middle" font-family="-apple-system,system-ui,sans-serif" >16KB</text><text x="358.8" y="382.0" fill="#666666" font-size="11" text-anchor="middle" font-family="-apple-system,system-ui,sans-serif" >64KB</text><text x="482.5" y="382.0" fill="#666666" font-size="11" text-anchor="middle" font-family="-apple-system,system-ui,sans-serif" >512KB</text><text x="565.0" y="382.0" fill="#666666" font-size="11" text-anchor="middle" font-family="-apple-system,system-ui,sans-serif" >2MB</text><text x="730.0" y="382.0" fill="#666666" font-size="11" text-anchor="middle" font-family="-apple-system,system-ui,sans-serif" >32MB</text><text x="400.0" y="410.0" fill="#666666" font-size="11" text-anchor="middle" font-family="-apple-system,system-ui,sans-serif" >File size (log scale)</text><text x="0.0" y="0.0" fill="#666666" font-size="11" text-anchor="middle" font-family="-apple-system,system-ui,sans-serif" transform="translate(18,217.0) rotate(-90)">Requests (log scale)</text><path fill="none" stroke="#257de0" stroke-width="2" d="M70.0,287.2 L111.2,287.4 L193.8,287.5 L276.2,287.5 L358.8,287.5 L400.0,287.5 L482.5,287.5 L523.8,305.2 L565.0,322.6 L647.5,321.4 L730.0,316.4"/><circle cx="70.0" cy="287.2" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><text x="80.0" y="279.2" fill="#191919" font-size="11" text-anchor="start" font-family="-apple-system,system-ui,sans-serif" >202</text><circle cx="111.2" cy="287.4" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><circle cx="193.8" cy="287.5" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><circle cx="276.2" cy="287.5" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><circle cx="358.8" cy="287.5" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><circle cx="400.0" cy="287.5" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><circle cx="482.5" cy="287.5" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><circle cx="523.8" cy="305.2" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><circle cx="565.0" cy="322.6" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><circle cx="647.5" cy="321.4" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><circle cx="730.0" cy="316.4" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><path fill="none" stroke="#f47230" stroke-width="2" d="M70.0,110.5 L111.2,128.2 L193.8,163.6 L276.2,199.0 L358.8,234.4 L400.0,252.1 L482.5,287.5 L523.8,305.2 L565.0,306.8 L647.5,316.2 L730.0,315.4"/><circle cx="70.0" cy="110.5" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/><text x="80.0" y="102.5" fill="#191919" font-size="11" text-anchor="start" font-family="-apple-system,system-ui,sans-serif" >204,800</text><circle cx="111.2" cy="128.2" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/><circle cx="193.8" cy="163.6" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/><circle cx="276.2" cy="199.0" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/><text x="276.2" y="219.0" fill="#191919" font-size="11" text-anchor="middle" font-family="-apple-system,system-ui,sans-serif" >6,400</text><circle cx="358.8" cy="234.4" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/><circle cx="400.0" cy="252.1" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/><circle cx="482.5" cy="287.5" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/><circle cx="523.8" cy="305.2" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/><circle cx="565.0" cy="306.8" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/><circle cx="647.5" cy="316.2" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/><circle cx="730.0" cy="315.4" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 420" width="760" height="420"><rect width="760" height="420" rx="8" fill="#ffffff" stroke="#e7e7e7"/><text x="16.0" y="26.0" fill="#191919" font-size="14" text-anchor="start" font-family="-apple-system,system-ui,sans-serif" font-weight="600">File size vs total time (about 100 MB per file size)</text><text x="16.0" y="44.0" fill="#666666" font-size="11" text-anchor="start" font-family="-apple-system,system-ui,sans-serif" >Real Azure, 64 uploaders, no bandwidth limit. Whole run, wall clock. Median of clean runs.</text><line x1="16" x2="30" y1="58" y2="58" stroke="#257de0" stroke-width="2"/><text x="36.0" y="62.0" fill="#666666" font-size="11" text-anchor="start" font-family="-apple-system,system-ui,sans-serif" >Batch uploads, 512 KB</text><line x1="176.20000000000002" x2="190.20000000000002" y1="58" y2="58" stroke="#f47230" stroke-width="2"/><text x="196.2" y="62.0" fill="#666666" font-size="11" text-anchor="start" font-family="-apple-system,system-ui,sans-serif" >One request per chunk</text><line x1="70" x2="730" y1="364.0" y2="364.0" stroke="#c2c2c2"/><text x="62.0" y="368.0" fill="#666666" font-size="11" text-anchor="end" font-family="-apple-system,system-ui,sans-serif" >0</text><line x1="70" x2="730" y1="315.0" y2="315.0" stroke="#e7e7e7"/><text x="62.0" y="319.0" fill="#666666" font-size="11" text-anchor="end" font-family="-apple-system,system-ui,sans-serif" >20</text><line x1="70" x2="730" y1="266.0" y2="266.0" stroke="#e7e7e7"/><text x="62.0" y="270.0" fill="#666666" font-size="11" text-anchor="end" font-family="-apple-system,system-ui,sans-serif" >40</text><line x1="70" x2="730" y1="217.0" y2="217.0" stroke="#e7e7e7"/><text x="62.0" y="221.0" fill="#666666" font-size="11" text-anchor="end" font-family="-apple-system,system-ui,sans-serif" >60</text><line x1="70" x2="730" y1="168.0" y2="168.0" stroke="#e7e7e7"/><text x="62.0" y="172.0" fill="#666666" font-size="11" text-anchor="end" font-family="-apple-system,system-ui,sans-serif" >80</text><line x1="70" x2="730" y1="119.0" y2="119.0" stroke="#e7e7e7"/><text x="62.0" y="123.0" fill="#666666" font-size="11" text-anchor="end" font-family="-apple-system,system-ui,sans-serif" >100</text><line x1="70" x2="730" y1="70.0" y2="70.0" stroke="#e7e7e7"/><text x="62.0" y="74.0" fill="#666666" font-size="11" text-anchor="end" font-family="-apple-system,system-ui,sans-serif" >120</text><text x="70.0" y="382.0" fill="#666666" font-size="11" text-anchor="middle" font-family="-apple-system,system-ui,sans-serif" >512B</text><text x="193.8" y="382.0" fill="#666666" font-size="11" text-anchor="middle" font-family="-apple-system,system-ui,sans-serif" >4KB</text><text x="276.2" y="382.0" fill="#666666" font-size="11" text-anchor="middle" font-family="-apple-system,system-ui,sans-serif" >16KB</text><text x="358.8" y="382.0" fill="#666666" font-size="11" text-anchor="middle" font-family="-apple-system,system-ui,sans-serif" >64KB</text><text x="482.5" y="382.0" fill="#666666" font-size="11" text-anchor="middle" font-family="-apple-system,system-ui,sans-serif" >512KB</text><text x="565.0" y="382.0" fill="#666666" font-size="11" text-anchor="middle" font-family="-apple-system,system-ui,sans-serif" >2MB</text><text x="730.0" y="382.0" fill="#666666" font-size="11" text-anchor="middle" font-family="-apple-system,system-ui,sans-serif" >32MB</text><text x="400.0" y="410.0" fill="#666666" font-size="11" text-anchor="middle" font-family="-apple-system,system-ui,sans-serif" >File size (log scale)</text><text x="0.0" y="0.0" fill="#666666" font-size="11" text-anchor="middle" font-family="-apple-system,system-ui,sans-serif" transform="translate(18,217.0) rotate(-90)">Total time (s)</text><path fill="none" stroke="#257de0" stroke-width="2" d="M70.0,342.1 L111.2,342.2 L193.8,342.6 L276.2,342.1 L358.8,342.3 L400.0,342.3 L482.5,342.1 L523.8,342.1 L565.0,341.7 L647.5,340.9 L730.0,335.8"/><circle cx="70.0" cy="342.1" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><text x="80.0" y="334.1" fill="#191919" font-size="11" text-anchor="start" font-family="-apple-system,system-ui,sans-serif" >8.9</text><circle cx="111.2" cy="342.2" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><circle cx="193.8" cy="342.6" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><circle cx="276.2" cy="342.1" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><circle cx="358.8" cy="342.3" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><circle cx="400.0" cy="342.3" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><circle cx="482.5" cy="342.1" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><circle cx="523.8" cy="342.1" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><circle cx="565.0" cy="341.7" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><circle cx="647.5" cy="340.9" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><circle cx="730.0" cy="335.8" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><text x="730.0" y="325.8" fill="#191919" font-size="11" text-anchor="middle" font-family="-apple-system,system-ui,sans-serif" >11.5</text><path fill="none" stroke="#f47230" stroke-width="2" d="M70.0,88.3 L111.2,224.3 L193.8,327.6 L276.2,341.8 L358.8,342.3 L400.0,342.6 L482.5,342.4 L523.8,341.5 L565.0,341.5 L647.5,340.8 L730.0,335.8"/><circle cx="70.0" cy="88.3" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/><text x="80.0" y="80.3" fill="#191919" font-size="11" text-anchor="start" font-family="-apple-system,system-ui,sans-serif" >113</text><circle cx="111.2" cy="224.3" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/><text x="121.2" y="218.3" fill="#191919" font-size="11" text-anchor="start" font-family="-apple-system,system-ui,sans-serif" >57.0</text><circle cx="193.8" cy="327.6" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/><text x="203.8" y="321.6" fill="#191919" font-size="11" text-anchor="start" font-family="-apple-system,system-ui,sans-serif" >14.9</text><circle cx="276.2" cy="341.8" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/><circle cx="358.8" cy="342.3" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/><circle cx="400.0" cy="342.6" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/><circle cx="482.5" cy="342.4" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/><circle cx="523.8" cy="341.5" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/><circle cx="565.0" cy="341.5" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/><circle cx="647.5" cy="340.8" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/><circle cx="730.0" cy="335.8" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/></svg>
 
-With batching, every file size up to 512KB sends about 200 requests for 100 MB, instead of one per file (up to 204,800). Bigger files send about the same number, a little fewer with batching because the tiny last chunks are joined (2MB: 94 → 50, 8MB: 65 → 53).
+With batching, every file size up to 8MB takes about 9 s (8.8–9.4 s). Without it, small files are much slower: 512B files take 112.5 s, 1KB 57.0 s and 4KB 14.9 s. From 16KB up the two are within 3%, and 32MB files take 11.5 s either way.
 
 ## Per file size
 
@@ -65,7 +65,6 @@ With batching, every file size up to 512KB sends about 200 requests for 100 MB, 
 | Request (ms per request) | 35.1 | 1,731.7 |
 | Network time, all requests (s) | 7,186 | 350 |
 | Speed per request (Mbps) | 0.12 | 2.42 |
-| Requests in flight (avg) | 63.9 | 40.4 |
 | Wait for upload thread (s) | 111.82 | 0.65 |
 | Wait for bandwidth limit (s) | 0.00 | 0.00 |
 | Reader active time (s) | 112.36 | 6.96 |
@@ -86,7 +85,6 @@ With batching, every file size up to 512KB sends about 200 requests for 100 MB, 
 | Request (ms per request) | 35.5 | 2,332.6 |
 | Network time, all requests (s) | 3,639 | 469 |
 | Speed per request (Mbps) | 0.23 | 1.79 |
-| Requests in flight (avg) | 63.9 | 53.1 |
 | Wait for upload thread (s) | 56.64 | 3.83 |
 | Wait for bandwidth limit (s) | 0.00 | 0.00 |
 | Reader active time (s) | 56.88 | 6.87 |
@@ -107,7 +105,6 @@ With batching, every file size up to 512KB sends about 200 requests for 100 MB, 
 | Request (ms per request) | 37.0 | 2,459.5 |
 | Network time, all requests (s) | 946 | 492 |
 | Speed per request (Mbps) | 0.89 | 1.71 |
-| Requests in flight (avg) | 63.8 | 56.4 |
 | Wait for upload thread (s) | 14.72 | 6.24 |
 | Wait for bandwidth limit (s) | 0.08 | 0.00 |
 | Reader active time (s) | 14.78 | 6.76 |
@@ -128,7 +125,6 @@ With batching, every file size up to 512KB sends about 200 requests for 100 MB, 
 | Request (ms per request) | 86.8 | 2,540.0 |
 | Network time, all requests (s) | 555 | 508 |
 | Speed per request (Mbps) | 1.51 | 1.65 |
-| Requests in flight (avg) | 61.7 | 57.2 |
 | Wait for upload thread (s) | 8.55 | 6.98 |
 | Wait for bandwidth limit (s) | 0.09 | 0.00 |
 | Reader active time (s) | 8.56 | 6.99 |
@@ -149,7 +145,6 @@ With batching, every file size up to 512KB sends about 200 requests for 100 MB, 
 | Request (ms per request) | 336.4 | 2,541.1 |
 | Network time, all requests (s) | 538 | 508 |
 | Speed per request (Mbps) | 1.56 | 1.65 |
-| Requests in flight (avg) | 60.9 | 58.2 |
 | Wait for upload thread (s) | 8.21 | 7.02 |
 | Wait for bandwidth limit (s) | 0.04 | 0.02 |
 | Reader active time (s) | 8.14 | 6.96 |
@@ -170,7 +165,6 @@ With batching, every file size up to 512KB sends about 200 requests for 100 MB, 
 | Request (ms per request) | 663.1 | 2,554.1 |
 | Network time, all requests (s) | 530 | 511 |
 | Speed per request (Mbps) | 1.58 | 1.64 |
-| Requests in flight (avg) | 61.4 | 57.5 |
 | Wait for upload thread (s) | 7.97 | 7.04 |
 | Wait for bandwidth limit (s) | 0.05 | 0.06 |
 | Reader active time (s) | 7.79 | 6.88 |
@@ -191,7 +185,6 @@ With batching, every file size up to 512KB sends about 200 requests for 100 MB, 
 | Request (ms per request) | 2,575.4 | 2,536.7 |
 | Network time, all requests (s) | 515 | 507 |
 | Speed per request (Mbps) | 1.63 | 1.65 |
-| Requests in flight (avg) | 58.2 | 57.5 |
 | Wait for upload thread (s) | 7.10 | 7.04 |
 | Wait for bandwidth limit (s) | 0.11 | 0.07 |
 | Reader active time (s) | 6.39 | 6.36 |
@@ -212,7 +205,6 @@ With batching, every file size up to 512KB sends about 200 requests for 100 MB, 
 | Request (ms per request) | 4,828.9 | 4,822.7 |
 | Network time, all requests (s) | 483 | 482 |
 | Speed per request (Mbps) | 1.74 | 1.74 |
-| Requests in flight (avg) | 52.4 | 53.9 |
 | Wait for upload thread (s) | 5.79 | 5.67 |
 | Wait for bandwidth limit (s) | 0.15 | 0.17 |
 | Reader active time (s) | 4.18 | 4.12 |
@@ -233,7 +225,6 @@ With batching, every file size up to 512KB sends about 200 requests for 100 MB, 
 | Request (ms per request) | 3,771.7 | 7,113.9 |
 | Network time, all requests (s) | 355 | 356 |
 | Speed per request (Mbps) | 2.37 | 2.36 |
-| Requests in flight (avg) | 38.9 | 39.1 |
 | Wait for upload thread (s) | 0.41 | 0.00 |
 | Wait for bandwidth limit (s) | 0.21 | 0.17 |
 | Reader active time (s) | 0.30 | 0.01 |
@@ -254,7 +245,6 @@ With batching, every file size up to 512KB sends about 200 requests for 100 MB, 
 | Request (ms per request) | 5,919.4 | 7,133.2 |
 | Network time, all requests (s) | 385 | 378 |
 | Speed per request (Mbps) | 2.27 | 2.31 |
-| Requests in flight (avg) | 40.7 | 40.2 |
 | Wait for upload thread (s) | 0.27 | 0.00 |
 | Wait for bandwidth limit (s) | 0.21 | 0.17 |
 | Reader active time (s) | 0.01 | 0.01 |
@@ -275,7 +265,6 @@ With batching, every file size up to 512KB sends about 200 requests for 100 MB, 
 | Request (ms per request) | 8,556.1 | 9,024.8 |
 | Network time, all requests (s) | 573 | 578 |
 | Speed per request (Mbps) | 1.87 | 1.86 |
-| Requests in flight (avg) | 49.8 | 50.2 |
 | Wait for upload thread (s) | 1.23 | 0.53 |
 | Wait for bandwidth limit (s) | 0.11 | 0.14 |
 | Reader active time (s) | 0.01 | 0.01 |
