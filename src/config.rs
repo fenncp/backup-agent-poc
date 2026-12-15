@@ -14,6 +14,8 @@ pub struct Config {
     // Uploader
     pub uploader_threads: usize,
     pub upload_enabled: bool,
+    pub batch_uploads: bool,
+    pub batch_size_kb: u64,
 
     pub max_memory_used_mb: usize,
     pub bandwidth_limit_mbps: u32,
@@ -52,16 +54,22 @@ impl Config {
             // File size matters: big files need few threads, small files need about 27 or more.
             uploader_threads: 64,
             // false: chunks are not sent and count as uploaded right away. For measuring the scanner and reader alone
-            upload_enabled: false,
+            upload_enabled: true,
+            // true: chunks (also from different files) are joined and sent in one request once they reach batch_size_kb.
+            // Meant for small files, which are slow because each request has a fixed cost (about 35 ms).
+            // A batch keeps the memory of all its chunks until it is uploaded, so max_memory_used_mb must be well above batch_size_kb.
+            batch_uploads: true,
+            // Smallest batch to send. The last batch can be smaller. Chunks of this size or bigger are sent alone.
+            batch_size_kb: 2048,
 
             // Data that is read but not uploaded yet. Not tuned: all tests used 512 MB or more, with no effect on speed.
             // It must hold about one chunk per uploader thread (32 x 2 MB = 64 MB) or the uploaders wait for data.
             max_memory_used_mb: 16384,
-            // Upload speed limit. 40 Mbps = 5 MB/s. The link itself tops out at about 96 Mbps, so use 96 or less.
+            // Upload speed limit. 100 Mbps = 12.5 MB/s.
             // At 50 Mbps or less the limit is the bottleneck and the other settings make no difference.
             bandwidth_limit_mbps: 100,
 
-            directory: "../../test-data/100MB/16KB",
+            directory: "../../test-data/100MB/512B",
             sas_url_pool: &[
                 "https://pbdevengg.blob.core.windows.net/devarun/sas-1yr-20260827/blob-001.bin?sp=rcw&st=2026-08-27T14%3A14%3A24Z&se=2027-08-27T14%3A29%3A24Z&spr=https&sv=2021-08-06&sr=b&sig=wDwl7Jdrt%2FOf%2F0P2hkSlXlPq13sspu95sl%2FH8nZHg9c%3D",
                 "https://pbdevengg.blob.core.windows.net/devarun/sas-1yr-20260827/blob-002.bin?sp=rcw&st=2026-08-27T14%3A14%3A24Z&se=2027-08-27T14%3A29%3A24Z&spr=https&sv=2021-08-06&sr=b&sig=A5flaokIWr5XrKU%2FXMrfuyYiVFYVNtb6LkBIhOymwAw%3D",
