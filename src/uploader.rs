@@ -1,20 +1,18 @@
-use std::{sync::atomic::Ordering, time::Duration};
+use std::{
+    sync::{Arc, atomic::Ordering},
+    time::Duration,
+};
 
-use crate::{config::Config, helpers::acquire, stats::UploaderStats, Chunk};
+use crate::{Chunk, config::Config, helpers::acquire, stats::UploaderStats};
 
 use reqwest::Client;
 use thiserror::Error;
 
 use tokio::{
-    sync::{mpsc::Receiver, Mutex, Semaphore},
+    sync::{Mutex, Semaphore, mpsc::Receiver},
     task::{JoinError, JoinSet},
     time::Instant,
 };
-
-use std::{
-    sync::Arc,
-};
-
 
 #[derive(Debug, Error)]
 pub enum UploaderError {
@@ -28,39 +26,31 @@ pub async fn upload_files(
     uploader_client: Arc<Uploader>,
     stats: Arc<UploaderStats>,
 ) -> Result<(), JoinError> {
+    // Uploads off: for measuring the scanner and reader alone
+    if !config.upload_enabled {
+        skip_uploads(rx, &stats).await;
+        return Ok(());
+    }
+
     let upload_slots = Arc::new(Semaphore::new(config.uploader_threads));
     let mut upload_tasks: JoinSet<()> = JoinSet::new();
-    let mut chunks_sent = 0;
+    let mut requests_sent = 0;
+    // Without batching every chunk is sent alone
+    let batch_size = if config.batch_uploads { config.bag_size_kb as usize * 1024 } else { 0 };
 
-    loop {
-        let Some(Chunk { data, memory_permit, file_chunks_left }) = rx.recv().await else { break };
-
+    while let Some(batch) = next_batch(&mut rx, batch_size).await {
         let (permit, waited) = acquire(&upload_slots, 1).await;
         stats.record_waiting_upload_slot(waited);
 
         // Round robin
-        let url = config.sas_url_pool[chunks_sent % config.sas_url_pool.len()];
-        chunks_sent += 1;
+        let url = config.sas_url_pool[requests_sent % config.sas_url_pool.len()];
+        requests_sent += 1;
         let uploader_client = Arc::clone(&uploader_client);
         let stats = Arc::clone(&stats);
 
         upload_tasks.spawn(async move {
             let _permit = permit;
-            let _memory_permit = memory_permit; // Released after the upload
-            let bytes = data.len();
-            // A failed upload is counted, not fatal
-            match uploader_client.upload_chunks(url, data, &stats).await {
-                Ok(()) => {
-                    stats.record_upload(bytes);
-                    if file_chunks_left.fetch_sub(1, Ordering::Relaxed) == 1 {
-                        stats.record_file_uploaded();
-                    }
-                }
-                Err(e) => {
-                    stats.record_upload_failure();
-                    println!("Upload File Error: {e}");
-                }
-            }
+            upload_batch(&uploader_client, url, batch, &stats).await;
         });
     }
 
@@ -71,14 +61,78 @@ pub async fn upload_files(
     Ok(())
 }
 
+// Counts every chunk as uploaded as soon as it arrives, without sending it.
+// The channel must still be emptied, or the readers would wait for room forever
+async fn skip_uploads(mut rx: Receiver<Chunk>, stats: &UploaderStats) {
+    while let Some(chunk) = rx.recv().await {
+        stats.timer.start();
+        record_uploaded(std::slice::from_ref(&chunk), vec![chunk.data.len()], stats);
+    }
+    stats.timer.finish();
+}
+
+// Takes chunks from the channel until they add up to `batch_size` bytes or more.
+// The last batch can be smaller. Returns None when the channel is closed and empty.
+async fn next_batch(rx: &mut Receiver<Chunk>, batch_size: usize) -> Option<Vec<Chunk>> {
+    let mut batch = Vec::new();
+    let mut batch_bytes = 0;
+    while let Some(chunk) = rx.recv().await {
+        batch_bytes += chunk.data.len();
+        batch.push(chunk);
+        if batch_bytes >= batch_size {
+            return Some(batch);
+        }
+    }
+    if batch.is_empty() { None } else { Some(batch) }
+}
+
+// Sends the chunks in one request. A failed upload is counted, not fatal.
+// The chunks keep their memory permits until they are dropped at the end of this function.
+async fn upload_batch(uploader_client: &Uploader, url: &str, mut batch: Vec<Chunk>, stats: &UploaderStats) {
+    let sizes: Vec<usize> = batch.iter().map(|chunk| chunk.data.len()).collect();
+    let data = join_chunks(&mut batch);
+
+    match uploader_client.upload_chunks(url, data, stats).await {
+        Ok(()) => record_uploaded(&batch, sizes, stats),
+        Err(e) => {
+            for _ in &batch {
+                stats.record_upload_failure();
+            }
+            println!("Upload File Error: {e}");
+        }
+    }
+}
+
+// Counts the chunks as uploaded, and a file once its last chunk is uploaded.
+// `sizes` are the chunk sizes (the data may already be moved out of the chunks)
+fn record_uploaded(batch: &[Chunk], sizes: Vec<usize>, stats: &UploaderStats) {
+    for (chunk, size) in batch.iter().zip(sizes) {
+        stats.record_upload(size);
+        if chunk.file_chunks_left.fetch_sub(1, Ordering::Relaxed) == 1 {
+            stats.record_file_uploaded();
+        }
+    }
+}
+
+// One request body. The data is moved out of the chunks, not copied
+fn join_chunks(batch: &mut [Chunk]) -> Vec<u8> {
+    if batch.len() == 1 {
+        return std::mem::take(&mut batch[0].data);
+    }
+    let mut data = Vec::with_capacity(batch.iter().map(|chunk| chunk.data.len()).sum());
+    for chunk in batch {
+        data.append(&mut chunk.data);
+    }
+    data
+}
+
 pub struct Uploader {
     client: Client,
     limiter: Arc<BandwidthLimiter>,
-    upload_enabled: bool,
 }
 
 impl Uploader {
-    pub fn new(max_idle: usize, bandwidth_limit_mbps: u32, upload_enabled: bool) -> Result<Self, UploaderError> {
+    pub fn new(max_idle: usize, bandwidth_limit_mbps: u32) -> Result<Self, UploaderError> {
         let client = Client::builder()
             .connect_timeout(Duration::from_secs(10))
             .tcp_keepalive(Duration::from_secs(60))
@@ -86,7 +140,7 @@ impl Uploader {
             .build()?;
 
         let limiter = BandwidthLimiter::new(bandwidth_limit_mbps);
-        Ok(Self { client, limiter, upload_enabled })
+        Ok(Self { client, limiter })
     }
 
     pub async fn upload_chunks(
@@ -96,9 +150,6 @@ impl Uploader {
         stats: &UploaderStats,
     ) -> Result<(), UploaderError> {
         stats.timer.start();
-        if !self.upload_enabled {
-            return Ok(());
-        }
         stats.record_limiter_wait(self.limiter.acquire(data.len()).await);
         let body_size = data.len();
         let call_start = Instant::now();
@@ -114,7 +165,6 @@ impl Uploader {
         Ok(())
     }
 }
-
 
 pub struct BandwidthLimiter {
     bytes_per_second: f64,
