@@ -70,7 +70,7 @@ fn config(sweep: &Sweep, scenario: &str, value: u64) -> Arc<Config> {
         "chunk_read_size_kb" => config.chunk_read_size_kb = value,
         "batch_size_kb" => {
             config.batch_uploads = value > 0;
-            config.batch_size_kb = value;
+            config.bag_size_kb = value;
         }
         "bandwidth_limit_mbps" => config.bandwidth_limit_mbps = value as u32,
         "reader_threads" => config.reader_threads = value as usize,
@@ -141,7 +141,7 @@ fn tunables_bench() {
                         ("reader_threads", config.reader_threads.to_string()),
                         ("reader_to_uploader_channel_limit", config.reader_to_uploader_channel_limit.to_string()),
                         ("uploader_threads", config.uploader_threads.to_string()),
-                        ("batch_size_kb", if config.batch_uploads { config.batch_size_kb } else { 0 }.to_string()),
+                        ("batch_size_kb", if config.batch_uploads { config.bag_size_kb } else { 0 }.to_string()),
                         ("max_memory_used_mb", config.max_memory_used_mb.to_string()),
                         ("bandwidth_limit_mbps", config.bandwidth_limit_mbps.to_string()),
                     ];

@@ -55,7 +55,7 @@ fn config(directory: &'static str, upload_enabled: bool, bandwidth_limit_mbps: u
     // BATCH_KB=512 turns on batch uploads with that batch size (default off)
     if let Some(kb) = std::env::var("BATCH_KB").ok().and_then(|v| v.parse().ok()) {
         config.batch_uploads = true;
-        config.batch_size_kb = kb;
+        config.bag_size_kb = kb;
     }
     config.directory = directory;
     Arc::new(config)
@@ -193,7 +193,7 @@ fn run_bench(conditions: &[(&str, usize)], upload_enabled: bool, bandwidth_limit
                     ("scanner_threads", config.scanner_threads.to_string()),
                     ("chunk_read_size_kb", config.chunk_read_size_kb.to_string()),
                     // 0 = batch uploads off
-                    ("batch_size_kb", if config.batch_uploads { config.batch_size_kb } else { 0 }.to_string()),
+                    ("batch_size_kb", if config.batch_uploads { config.bag_size_kb } else { 0 }.to_string()),
                     ("uploader_threads", config.uploader_threads.to_string()),
                     ("max_memory_used_mb", config.max_memory_used_mb.to_string()),
                     ("upload_enabled", config.upload_enabled.to_string()),

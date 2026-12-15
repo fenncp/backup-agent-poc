@@ -19,6 +19,7 @@ mod config;
 mod downloader;
 mod helpers;
 mod reader;
+mod reader_tokio;
 mod scanner;
 mod stats;
 mod uploader;
@@ -86,7 +87,11 @@ async fn run_backup(
     // Each stage is its own task. Polling all three on the main thread with join! lost wake-ups
     // and hung the run when there were only a few reader threads
     let scanner = tokio::spawn(scanner::scan_files(config.clone(), files_tx, stats.scanner));
-    let reader = tokio::spawn(reader::read_files(files_rx, chunks_tx, config.clone(), memory_limit, stats.reader));
+    let reader = if config.tokio_fs_reader {
+        tokio::spawn(reader_tokio::read_files(files_rx, chunks_tx, config.clone(), memory_limit, stats.reader))
+    } else {
+        tokio::spawn(reader::read_files(files_rx, chunks_tx, config.clone(), memory_limit, stats.reader))
+    };
     let uploader = tokio::spawn(uploader::upload_files(chunks_rx, config, uploader_client, stats.uploader));
 
     let (scanned, read, uploaded) = tokio::join!(scanner, reader, uploader);

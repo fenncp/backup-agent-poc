@@ -1,0 +1,109 @@
+// Same as reader.rs, but opens and reads files with tokio::fs instead of std::fs in spawn_blocking.
+
+use std::{
+    path::Path,
+    sync::{atomic::AtomicUsize, Arc},
+    time::Instant,
+};
+
+use crate::{
+    config::Config,
+    helpers::{acquire, send},
+    reader::ReaderError,
+    stats::ReaderStats,
+    Chunk, FileJob,
+};
+
+use tokio::{
+    fs::File,
+    io::AsyncReadExt,
+    sync::{
+        mpsc::{Receiver, Sender},
+        Semaphore,
+    },
+    task::JoinSet,
+};
+
+// Reads files from `files_rx` and sends their chunks to `chunks_tx`.
+// Returns when `files_rx` is closed and every file has been read, which closes the chunks channel.
+pub async fn read_files(
+    mut files_rx: Receiver<FileJob>,
+    chunks_tx: Sender<Chunk>,
+    config: Arc<Config>,
+    memory: Arc<Semaphore>,
+    stats: Arc<ReaderStats>,
+) -> Result<(), ReaderError> {
+    let read_slots = Arc::new(Semaphore::new(config.reader_threads));
+    let mut read_file_tasks: JoinSet<()> = JoinSet::new();
+
+    loop {
+        let Some(job) = files_rx.recv().await else { break };
+
+        let (permit, waited) = acquire(&read_slots, 1).await;
+        stats.record_waiting_reader_slot(waited);
+
+        let chunks_tx = chunks_tx.clone();
+        let config = Arc::clone(&config);
+        let memory = Arc::clone(&memory);
+        let stats = Arc::clone(&stats);
+
+        read_file_tasks.spawn(async move {
+            let _permit = permit;
+            // A file that can't be read (e.g. permission denied) is counted, not fatal
+            if let Err(e) = read_file(Arc::clone(&job.path), &config, chunks_tx, memory, Arc::clone(&stats)).await {
+                stats.record_file_failed();
+                println!("Read File Error: {}: {e}", job.path.display());
+            }
+        });
+    }
+
+    while let Some(result) = read_file_tasks.join_next().await {
+        result?;
+    }
+    stats.timer.finish();
+
+    Ok(())
+}
+
+async fn read_file(
+    path: Arc<Path>,
+    config: &Config,
+    tx: Sender<Chunk>,
+    memory: Arc<Semaphore>,
+    stats: Arc<ReaderStats>,
+) -> Result<(), ReaderError> {
+    let read_chunk_size = (config.chunk_read_size_kb * 1024) as usize; // In bytes
+
+    // The reader stage starts with its first file open (only the first call sets the time)
+    stats.timer.start();
+    let start = Instant::now();
+    let mut file = File::open(&*path).await?;
+    stats.record_open(start.elapsed());
+    let start = Instant::now();
+    let file_size = file.metadata().await?.len() as usize;
+    stats.record_metadata(start.elapsed());
+
+    // Read only the file's size, so small files don't reserve a whole chunk or do an extra empty read
+    let mut remaining = file_size;
+    let file_chunks_left = Arc::new(AtomicUsize::new(file_size.div_ceil(read_chunk_size)));
+    while remaining > 0 {
+        let size = remaining.min(read_chunk_size);
+
+        // Wait until there is memory for this chunk (permit is released after upload)
+        let (memory_permit, waited) = acquire(&memory, size as u32).await;
+        stats.record_memory_wait(waited);
+        let mut buffer = vec![0u8; size];
+        let read_start = Instant::now();
+        // read_exact fills the whole buffer. A plain read() may return fewer bytes.
+        file.read_exact(&mut buffer).await?;
+        let read_duration = read_start.elapsed();
+        remaining -= size;
+        stats.record_read(size, read_duration);
+
+        let waited = send(&tx, Chunk { data: buffer, memory_permit, file_chunks_left: Arc::clone(&file_chunks_left) }).await?;
+        stats.record_channel_send_wait(waited);
+    }
+
+    stats.record_file_completed();
+    Ok(())
+}
