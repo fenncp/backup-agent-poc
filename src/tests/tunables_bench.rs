@@ -1,5 +1,5 @@
 //! Tunable sweeps: changes one setting at a time, all other settings are the Config::new() values
-//! (batch uploads off, except in the batch_size_kb sweep). One CSV row per run.
+//! (batch uploads off, except in the batch_size_kb, uploader_threads_batched and current_config sweeps). One CSV row per run.
 //!
 //!   BENCH_DIR=data/benchmark-results/<name> cargo test --release -- --ignored --nocapture --exact tests::tunables_bench::tunables_bench
 //!
@@ -51,6 +51,13 @@ const SWEEPS: &[Sweep] = &[
     Sweep { tunable: "scanner_threads", uploads: false, scenarios: &[("Dirs", &[1, 2, 4, 8, 16, 32, 64])] },
     Sweep { tunable: "reader_to_uploader_channel_limit", uploads: true, scenarios: &[("1KB", &[1, 4, 16, 64, 256, 1024])] },
     Sweep { tunable: "scanner_to_reader_channel_limit", uploads: false, scenarios: &[("1KB", &[1, 4, 16, 64, 256, 1024])] },
+    // Uploader threads with batch uploads on (batch_size_kb from Config::new())
+    Sweep { tunable: "uploader_threads_batched", uploads: true, scenarios: &[
+        ("1KB", &[1, 2, 4, 8, 16, 32, 64, 128]),
+        ("16KB", &[1, 2, 4, 8, 16, 32, 64, 128]),
+    ] },
+    // Config::new() as it is, batching included (value is not used)
+    Sweep { tunable: "current_config", uploads: true, scenarios: &[("512B", &[0]), ("1KB", &[0]), ("4KB", &[0]), ("16KB", &[0])] },
 ];
 
 fn config(sweep: &Sweep, scenario: &str, value: u64) -> Arc<Config> {
@@ -70,6 +77,11 @@ fn config(sweep: &Sweep, scenario: &str, value: u64) -> Arc<Config> {
         "scanner_threads" => config.scanner_threads = value as usize,
         "reader_to_uploader_channel_limit" => config.reader_to_uploader_channel_limit = value as usize,
         "scanner_to_reader_channel_limit" => config.scanner_to_reader_channel_limit = value as usize,
+        "uploader_threads_batched" => {
+            config.batch_uploads = true;
+            config.uploader_threads = value as usize;
+        }
+        "current_config" => config.batch_uploads = Config::new().batch_uploads,
         other => panic!("unknown tunable {other}"),
     }
     Arc::new(config)
