@@ -96,6 +96,8 @@ fn config(settings: Settings, directory: &'static str, url: &'static str, bandwi
         reader_to_uploader_channel_limit: settings.reader_to_uploader_channel_limit,
         uploader_threads: settings.uploader_threads,
         upload_enabled: true,
+        batch_uploads: false,
+        batch_size_kb: 512,
         max_memory_used_mb: settings.max_memory_used_mb,
         scanner_to_reader_channel_limit: settings.scanner_to_reader_channel_limit,
         scanner_threads: settings.scanner_threads,

@@ -59,6 +59,8 @@ pub(super) fn run_benchmark(case: Case, scenario: Scenario) {
         reader_to_uploader_channel_limit: case.reader_channel_limit,
         uploader_threads: case.uploader_threads,
         upload_enabled: true,
+        batch_uploads: false,
+        batch_size_kb: 512,
         scanner_threads: case.scanner_threads,
         scanner_channel_limit: case.scanner_channel_limit,
         scanner_to_reader_channel_limit: 1024,

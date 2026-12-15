@@ -1,4 +1,4 @@
-use crate::stats::*;
+use crate::stats::{*, common::{add_wait, mib, per}};
 use std::{sync::atomic::{AtomicU64, Ordering}, time::Duration};
 
 #[test]

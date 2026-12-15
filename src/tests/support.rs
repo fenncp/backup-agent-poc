@@ -76,6 +76,8 @@ pub fn test_config(directory: &Path, url: &'static str) -> Config {
         reader_to_uploader_channel_limit: 4,
         uploader_threads: 4,
         upload_enabled: true,
+        batch_uploads: false,
+        batch_size_kb: 512,
         max_memory_used_mb: 16,
         bandwidth_limit_mbps: 100_000,
         directory: leak(directory.to_str().unwrap().to_string().into_boxed_str()),

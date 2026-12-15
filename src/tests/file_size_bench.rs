@@ -8,8 +8,8 @@
 //!   BENCH_DIR=data/benchmark-results/<name> cargo test --release -- --ignored --nocapture file_size_bench
 //!   BENCH_DIR=data/benchmark-results/<name> cargo test --release -- --ignored --nocapture upload_size_bench
 //!
-//! Add SIZES=16KB,1KB,512B to run only some sizes, CHUNK_KB=512 to change the chunk size (default 2048)
-//! and RUNS=1 to do only that many runs (upload_size_bench).
+//! Add SIZES=16KB,1KB,512B to run only some sizes, CHUNK_KB=512 to change the chunk size (default 2048),
+//! RUNS=1 to do only that many runs (upload_size_bench) and BATCH_KB=512 to turn on batch uploads.
 //!
 //! Results go to BENCH_DIR (default data/benchmark-results/<unix time>): one folder per file size with
 //! one CSV per condition, and summary CSVs at the top. Nothing is overwritten.
@@ -52,12 +52,17 @@ fn config(directory: &'static str, upload_enabled: bool, bandwidth_limit_mbps: u
     config.uploader_threads = 64;
     config.bandwidth_limit_mbps = bandwidth_limit_mbps;
     config.upload_enabled = upload_enabled;
+    // BATCH_KB=512 turns on batch uploads with that batch size (default off)
+    if let Some(kb) = std::env::var("BATCH_KB").ok().and_then(|v| v.parse().ok()) {
+        config.batch_uploads = true;
+        config.batch_size_kb = kb;
+    }
     config.directory = directory;
     Arc::new(config)
 }
 
 // One run's numbers, in CSV column order
-fn metrics(stats: &Stats, total_secs: f64) -> Vec<(&'static str, f64)> {
+pub(super) fn metrics(stats: &Stats, total_secs: f64) -> Vec<(&'static str, f64)> {
     let (scanner, reader, uploader) = (&stats.scanner, &stats.reader, &stats.uploader);
     let n = |c: &AtomicU64| c.load(Ordering::Relaxed) as f64;
     let s = |c: &AtomicU64| c.load(Ordering::Relaxed) as f64 / 1e9;
@@ -106,7 +111,7 @@ fn metrics(stats: &Stats, total_secs: f64) -> Vec<(&'static str, f64)> {
     ]
 }
 
-fn run_once(config: Arc<Config>, timeout: Duration) -> Result<(Stats, f64), String> {
+pub(super) fn run_once(config: Arc<Config>, timeout: Duration) -> Result<(Stats, f64), String> {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let stats = Stats::default();
     let start = Instant::now();
@@ -187,6 +192,8 @@ fn run_bench(conditions: &[(&str, usize)], upload_enabled: bool, bandwidth_limit
                     ("reader_threads", config.reader_threads.to_string()),
                     ("scanner_threads", config.scanner_threads.to_string()),
                     ("chunk_read_size_kb", config.chunk_read_size_kb.to_string()),
+                    // 0 = batch uploads off
+                    ("batch_size_kb", if config.batch_uploads { config.batch_size_kb } else { 0 }.to_string()),
                     ("uploader_threads", config.uploader_threads.to_string()),
                     ("max_memory_used_mb", config.max_memory_used_mb.to_string()),
                     ("upload_enabled", config.upload_enabled.to_string()),
