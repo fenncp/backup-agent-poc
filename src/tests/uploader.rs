@@ -44,7 +44,7 @@ async fn upload_succeeds_and_records_the_call() {
     let uploader = Uploader::new(2, 100_000).unwrap();
     let stats = UploaderStats::default();
 
-    uploader.upload_chunks(server.url, vec![1u8; 5000], &stats).await.unwrap();
+    uploader.upload_chunks(server.url, vec![1u8; 5000], &[], &stats).await.unwrap();
 
     assert_eq!(server.requests(), 1);
     assert_eq!(server.bytes(), 5000);
@@ -55,7 +55,7 @@ async fn upload_succeeds_and_records_the_call() {
 async fn empty_chunk_uploads() {
     let server = start_server(&[201]).await;
     let uploader = Uploader::new(2, 100_000).unwrap();
-    uploader.upload_chunks(server.url, vec![], &UploaderStats::default()).await.unwrap();
+    uploader.upload_chunks(server.url, vec![], &[], &UploaderStats::default()).await.unwrap();
     assert_eq!((server.requests(), server.bytes()), (1, 0));
 }
 
@@ -63,7 +63,7 @@ async fn empty_chunk_uploads() {
 async fn error_status_fails_once() {
     let server = start_server(&[403]).await;
     let uploader = Uploader::new(2, 100_000).unwrap();
-    let err = uploader.upload_chunks(server.url, vec![1u8; 10], &UploaderStats::default()).await.unwrap_err();
+    let err = uploader.upload_chunks(server.url, vec![1u8; 10], &[], &UploaderStats::default()).await.unwrap_err();
     assert!(matches!(err, UploaderError::ClientError(_)));
     assert_eq!(server.requests(), 1);
 }
@@ -72,7 +72,7 @@ async fn error_status_fails_once() {
 async fn unreachable_server_fails() {
     let uploader = Uploader::new(2, 100_000).unwrap();
     // Port 1 is closed: connection refused
-    let result = uploader.upload_chunks("http://127.0.0.1:1/blob", vec![1u8; 10], &UploaderStats::default()).await;
+    let result = uploader.upload_chunks("http://127.0.0.1:1/blob", vec![1u8; 10], &[], &UploaderStats::default()).await;
     assert!(matches!(result, Err(UploaderError::ClientError(_))));
 }
 
@@ -82,8 +82,8 @@ async fn bandwidth_wait_is_recorded_separately_from_the_call() {
     // 8 Mbps: a 200,000 byte chunk takes 0.2s of limiter time, so the 2nd upload waits
     let uploader = Uploader::new(2, 8).unwrap();
     let stats = UploaderStats::default();
-    uploader.upload_chunks(server.url, vec![1u8; 200_000], &stats).await.unwrap();
-    uploader.upload_chunks(server.url, vec![1u8; 200_000], &stats).await.unwrap();
+    uploader.upload_chunks(server.url, vec![1u8; 200_000], &[], &stats).await.unwrap();
+    uploader.upload_chunks(server.url, vec![1u8; 200_000], &[], &stats).await.unwrap();
 
     assert_eq!(stats.limiter_waits.load(Ordering::Relaxed), 1);
     let limiter_wait = stats.limiter_wait_ns.load(Ordering::Relaxed);

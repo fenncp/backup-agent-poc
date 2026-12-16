@@ -79,6 +79,7 @@ pub fn test_config(directory: &Path, url: &'static str) -> Config {
         batch_uploads: false,
         bag_size_kb: 512,
         tokio_fs_reader: false,
+        brief_stats: false,
         max_memory_used_mb: 16,
         bandwidth_limit_mbps: 100_000,
         directory: leak(directory.to_str().unwrap().to_string().into_boxed_str()),

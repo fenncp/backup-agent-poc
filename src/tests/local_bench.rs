@@ -99,6 +99,7 @@ fn config(settings: Settings, directory: &'static str, url: &'static str, bandwi
         batch_uploads: false,
         bag_size_kb: 512,
         tokio_fs_reader: false,
+        brief_stats: false,
         max_memory_used_mb: settings.max_memory_used_mb,
         scanner_to_reader_channel_limit: settings.scanner_to_reader_channel_limit,
         scanner_threads: settings.scanner_threads,
