@@ -1,5 +1,5 @@
 use super::StageTimer;
-use super::common::{add, add_wait, count, mib, per, print_wait, secs};
+use super::common::{add, add_wait, count, mib, per, print_time, print_wait, secs};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -21,6 +21,9 @@ pub struct UploaderStats {
     // Waiting in the bandwidth limiter before a request is sent (added over all uploads)
     pub limiter_wait_ns: AtomicU64,
     pub limiter_waits: AtomicU64,
+    // Time of each chunk from the start of its read until its request is sent (added over all chunks)
+    pub read_to_sent_ns: AtomicU64,
+    pub read_to_sent_chunks: AtomicU64,
 }
 
 impl UploaderStats {
@@ -49,6 +52,10 @@ impl UploaderStats {
         add(&self.total_network_call_time_ns, duration);
     }
 
+    pub fn record_read_to_sent(&self, duration: Duration) {
+        add_wait(&self.read_to_sent_ns, &self.read_to_sent_chunks, Some(duration));
+    }
+
     pub fn record_file_uploaded(&self) {
         self.uploaded_files.fetch_add(1, Ordering::Relaxed);
     }
@@ -60,6 +67,13 @@ impl UploaderStats {
     pub fn record_upload(&self, bytes: usize) {
         self.total_bytes_uploaded.fetch_add(bytes as u64, Ordering::Relaxed);
         self.total_upload_chunks.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn print_brief(&self) {
+        let upload_time = secs(&self.total_network_call_time_ns);
+        let read_to_sent = secs(&self.read_to_sent_ns);
+        println!("Upload time per request:   {:.3} ms ({upload_time:.2}s total)", per(upload_time, count(&self.requests)) * 1000.0);
+        println!("Read to sent:              {:.3} ms per chunk ({read_to_sent:.2}s total)", per(read_to_sent, count(&self.read_to_sent_chunks)) * 1000.0);
     }
 
     pub fn print(&self) {
@@ -94,6 +108,10 @@ impl UploaderStats {
         print_wait("Waiting for free upload thread", &self.upload_slot_waits, &self.waiting_upload_slot_ns);
         print_wait("Waiting for bandwidth limit", &self.limiter_waits, &self.limiter_wait_ns);
         println!("  Total:                              {wait_time:.2}s");
+
+        // The read, channel, batching, upload thread and bandwidth waits, plus the request itself
+        println!("\nChunk time from read to request sent:");
+        print_time("Read to sent", "chunk", secs(&self.read_to_sent_ns), count(&self.read_to_sent_chunks));
         println!("===================================================\n");
     }
 }

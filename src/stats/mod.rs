@@ -23,6 +23,13 @@ pub struct Stats {
 }
 
 impl Stats {
+    // Short summary: total time, read time, upload time per request and read to sent
+    pub fn print_brief(&self, total: Duration) {
+        println!("Total Time:                {total:?}");
+        self.reader.print_brief();
+        self.uploader.print_brief();
+    }
+
     pub fn print(&self, directory: &str) {
         self.scanner.print(directory);
         self.reader.print();

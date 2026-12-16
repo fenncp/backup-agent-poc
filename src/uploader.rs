@@ -92,7 +92,9 @@ async fn upload_batch(uploader_client: &Uploader, url: &str, mut batch: Vec<Chun
     let sizes: Vec<usize> = batch.iter().map(|chunk| chunk.data.len()).collect();
     let data = join_chunks(&mut batch);
 
-    match uploader_client.upload_chunks(url, data, stats).await {
+    let read_starts: Vec<std::time::Instant> = batch.iter().map(|chunk| chunk.read_start).collect();
+
+    match uploader_client.upload_chunks(url, data, &read_starts, stats).await {
         Ok(()) => record_uploaded(&batch, sizes, stats),
         Err(e) => {
             for _ in &batch {
@@ -147,6 +149,8 @@ impl Uploader {
         &self,
         sas_url: &str,
         data: Vec<u8>,
+        // Read start time of each chunk in the request, for the read to sent time
+        read_starts: &[std::time::Instant],
         stats: &UploaderStats,
     ) -> Result<(), UploaderError> {
         stats.timer.start();
@@ -160,6 +164,9 @@ impl Uploader {
             .send()
             .await;
         stats.record_network_call(body_size, call_start.elapsed());
+        for read_start in read_starts {
+            stats.record_read_to_sent(read_start.elapsed());
+        }
 
         response?.error_for_status()?;
         Ok(())

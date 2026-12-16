@@ -110,19 +110,19 @@ async fn read_file(
         // Wait until there is memory for this chunk (permit is released after upload)
         let (memory_permit, waited) = acquire(&memory, size as u32).await;
         stats.record_memory_wait(waited);
-        let (returned_file, buffer, read_duration) = tokio::task::spawn_blocking(move || {
+        let (returned_file, buffer, read_start, read_duration) = tokio::task::spawn_blocking(move || {
             let mut buffer = vec![0u8; size];
             let read_start = Instant::now();
             // read_exact fills the whole buffer. A plain read() may return fewer bytes.
             file.read_exact(&mut buffer)?;
-            Ok::<_, io::Error>((file, buffer, read_start.elapsed()))
+            Ok::<_, io::Error>((file, buffer, read_start, read_start.elapsed()))
         })
         .await??;
         file = returned_file;
         remaining -= size;
         stats.record_read(size, read_duration);
 
-        let waited = send(&tx, Chunk { data: buffer, memory_permit, file_chunks_left: Arc::clone(&file_chunks_left) }).await?;
+        let waited = send(&tx, Chunk { data: buffer, memory_permit, file_chunks_left: Arc::clone(&file_chunks_left), read_start }).await?;
         stats.record_channel_send_wait(waited);
     }
 

@@ -36,6 +36,8 @@ pub struct Chunk {
     pub memory_permit: OwnedSemaphorePermit,
     // Shared by all chunks of a file. The upload that brings it to 0 finishes the file
     pub file_chunks_left: Arc<AtomicUsize>,
+    // When the read of this chunk started (before read_exact). The uploader measures the time from here to the request sent
+    pub read_start: Instant,
 }
 
 #[tokio::main]
@@ -52,6 +54,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let total = start.elapsed();
     let progress_was_printed = total >= Duration::from_secs(2);
     stats.print_progress(progress_was_printed);
+    if config.brief_stats {
+        stats.print_brief(total);
+        return Ok(());
+    }
     stats.print(config.directory);
 
     println!("Total Time: {total:?}");

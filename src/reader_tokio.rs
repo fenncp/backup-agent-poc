@@ -100,7 +100,7 @@ async fn read_file(
         remaining -= size;
         stats.record_read(size, read_duration);
 
-        let waited = send(&tx, Chunk { data: buffer, memory_permit, file_chunks_left: Arc::clone(&file_chunks_left) }).await?;
+        let waited = send(&tx, Chunk { data: buffer, memory_permit, file_chunks_left: Arc::clone(&file_chunks_left), read_start }).await?;
         stats.record_channel_send_wait(waited);
     }
 
