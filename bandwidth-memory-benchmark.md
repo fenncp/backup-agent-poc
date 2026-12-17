@@ -1,36 +1,45 @@
-# Benchmark report: peak memory vs total size (std::fs vs tokio::fs reader)
+# Benchmark report: peak memory, std::fs vs tokio::fs reader
 
 ## Setup
 
-- File sizes 128MB, 512KB, 16KB, 512B. Total size 256MB, 1GB, 5GB (no 256MB/16KB folder, no 5GB/512B folder).
-- Each run with the std::fs reader (`tokio_fs_reader: false`) and the tokio::fs reader (`true`), at max_memory_used_mb 1024 and 256. One run each.
-- Other settings: chunk 32 MB, reader_threads 400, uploader_threads 32, reader_to_uploader_channel_limit 4, batch_uploads true, batch size 512 KB, bandwidth limit 100 Mbps (about the link speed). Uploads to real Azure.
+- 1GB of files per run: 128MB × 8, 4MB × 256, 512KB × 2,048, 16KB × 65,536, 512B × 2,097,152.
+- Each case run once with the std::fs reader (`tokio_fs_reader: false`) and once with the tokio::fs reader (`true`).
+- max_memory_used_mb 256, bandwidth limit 100 Mbps (about the link speed). Uploads to real Azure. Config below.
 - Built with `--features dhat-heap`. Peak memory is dhat `t-gmax`: the live heap at its highest point.
+
+## Config used (default)
+
+Every config.rs field. Each case was run once with std and once with tokio; only `tokio_fs_reader` changed between the two.
+
+| Field | Value |
+| --- | --- |
+| directory | `../../test-data/1GB/<file size>` |
+| tokio_fs_reader | false (std) / true (tokio) |
+| chunk_read_size_kb | 32768 (32 MB) |
+| reader_threads | 400 |
+| reader_to_uploader_channel_limit | 4 |
+| uploader_threads | 32 |
+| upload_enabled | true |
+| batch_uploads | true |
+| bag_size_kb | 512 |
+| max_memory_used_mb | 256 |
+| bandwidth_limit_mbps | 100 |
+| brief_stats | false |
+| scanner_threads / scanner_channel_limit / scanner_to_reader_channel_limit | 16 / 4 / 4 |
+| sas_url_pool | 20 URLs |
+| Build | `--release --features dhat-heap` |
+
+Scanner settings and sas_url_pool were not set by the run scripts; they are the config.rs values at the time.
 
 ## Findings
 
-- **128MB files: the limit sets the peak.** About 1,040-1,110 MiB at limit 1024 and 256-336 MiB at limit 256, with both readers (the 256MB folder peaks at ~290 MiB, as it only holds 256 MiB).
-- **512KB files: tokio uses about 200 MiB more** (std 220-236 MiB, tokio 420-437 MiB) at every total size and both limits. Each open tokio file has its own read buffer of min(read size, 2 MiB): 400 open files × 512 KB = 200 MiB. max_memory_used_mb does not count it, so at limit 256 tokio goes over the limit.
-- **16KB files: tokio uses about 15-47 MiB more**, and the peak grows with the number of files (~95 MiB at 1GB, ~325-370 MiB at 5GB). At 5GB it goes over limit 256 with both readers.
-- **512B files: the limit is not respected at all.** The peak is the same at both limits: 256MB of 512B files peaks at 435 MiB (std) / 498 MiB (tokio), 1GB at 1,732 / 1,987 MiB. The reader keeps each finished file task in its JoinSet until all files are read (`join_next` runs only after the loop): about 768 B per file, so it grows with the number of files, not with the data. max_memory_used_mb does not count it. Taking finished tasks out of the JoinSet inside the loop would fix it (not done).
-- **Summary:** for large files std and tokio are the same. For small files tokio always uses more (its per-file buffer). With many files both readers go over max_memory_used_mb because of the JoinSet.
-- A few runs had some failed requests (network errors). The peak matches the other runs.
-
-## Why tokio::fs uses more memory
-
-- `tokio::fs::File` does not read into your buffer directly. It reads on a blocking thread into its own buffer, then copies into yours. That buffer is min(read size, 2 MiB) and stays with the file until the file is closed.
-- So the extra memory is about: open files that have done a read × min(chunk size, 2 MiB). It does not grow with total size.
-- max_memory_used_mb does not count it, so tokio can go over the limit by that amount.
-- Examples from this data: 512KB files, 400 readers: about 400 × 512 KB = 200 MiB. 5GB of 128MB files at limit 256: about 40 files × 2 MiB = 80 MiB.
-- Worst case with the current settings: 400 readers × 2 MiB = about 800 MiB. That needs files larger than the chunk (each file waits for memory for its next chunk while it keeps its buffer) and at least 400 such files. These runs did not test that case.
-- std::fs (read_exact in spawn_blocking) reads straight into the chunk buffer, so it has no extra buffer.
+- **128MB files: about the same** (std 256, tokio 273 MiB). The limit holds.
+- **16KB files: tokio +14 MiB** (95 vs 110 MiB). Both are under the limit.
+- **512B files: both go far over the limit** (std 1,732, tokio 1,987 MiB). The reader keeps each finished file task in its JoinSet until all files are read (`join_next` runs only after the loop): about 768 B per file. max_memory_used_mb does not count it. Taking finished tasks out of the JoinSet inside the loop would fix it (not done).
+- **4MB files, 2 MB chunks: tokio +482 MiB** (269 vs 751). **512KB files, 2000 readers: tokio +882 MiB** (265 vs 1,147). See the next section.
+- **Summary:** std stays close to the limit except with very many files (JoinSet). tokio adds a read buffer per open file that the limit does not count, which can be several times the limit.
 
 ## std::fs vs tokio::fs peak memory (limit 256, 1GB total, 100 Mbps)
-
-| Files | Chunk | Readers | std peak (MiB) | tokio peak (MiB) | tokio - std (MiB) | tokio read buffers alive at peak |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 4MB × 256 | 2 MB | 400 | 269 | 751 | +482 | 247 × 2 MiB = 494 MiB |
-| 512KB × 2,048 | 512 KB | 2000 | 265 | 1,147 | +882 | 1,776 × 512 KB = 888 MiB |
 
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 470 310" width="470" height="310"><rect width="470" height="310" rx="8" fill="#ffffff" stroke="#e7e7e7"/><text x="16.0" y="26.0" fill="#191919" font-size="14" text-anchor="start" font-family="-apple-system,system-ui,sans-serif" font-weight="600">4MB files × 256</text><text x="16.0" y="44.0" fill="#666666" font-size="11" text-anchor="start" font-family="-apple-system,system-ui,sans-serif">Chunk 2 MB, 400 readers. Dotted line: limit 256 MiB.</text><rect x="16" y="56" width="12" height="12" rx="2" fill="#257de0"/><text x="34.0" y="66.0" fill="#666666" font-size="11" text-anchor="start" font-family="-apple-system,system-ui,sans-serif">std::fs reader</text><rect x="146" y="56" width="12" height="12" rx="2" fill="#f47230"/><text x="164.0" y="66.0" fill="#666666" font-size="11" text-anchor="start" font-family="-apple-system,system-ui,sans-serif">tokio::fs reader</text><line x1="70" x2="450" y1="250.0" y2="250.0" stroke="#c2c2c2"/><text x="64.0" y="254.0" fill="#666666" font-size="11" text-anchor="end" font-family="-apple-system,system-ui,sans-serif">0</text><line x1="70" x2="450" y1="219.2" y2="219.2" stroke="#efefef"/><text x="64.0" y="223.2" fill="#666666" font-size="11" text-anchor="end" font-family="-apple-system,system-ui,sans-serif">250</text><line x1="70" x2="450" y1="188.4" y2="188.4" stroke="#efefef"/><text x="64.0" y="192.4" fill="#666666" font-size="11" text-anchor="end" font-family="-apple-system,system-ui,sans-serif">500</text><line x1="70" x2="450" y1="157.6" y2="157.6" stroke="#efefef"/><text x="64.0" y="161.6" fill="#666666" font-size="11" text-anchor="end" font-family="-apple-system,system-ui,sans-serif">750</text><line x1="70" x2="450" y1="126.8" y2="126.8" stroke="#efefef"/><text x="64.0" y="130.8" fill="#666666" font-size="11" text-anchor="end" font-family="-apple-system,system-ui,sans-serif">1,000</text><line x1="70" x2="450" y1="96.0" y2="96.0" stroke="#efefef"/><text x="64.0" y="100.0" fill="#666666" font-size="11" text-anchor="end" font-family="-apple-system,system-ui,sans-serif">1,250</text><text x="64.0" y="86.0" fill="#666666" font-size="11" text-anchor="end" font-family="-apple-system,system-ui,sans-serif">MiB</text><line x1="70" x2="450" y1="218.5" y2="218.5" stroke="#999999" stroke-width="1.5" stroke-dasharray="2 3"/><path d="M199.0,250 V219.9 Q199.0,216.9 202.0,216.9 H256.0 Q259.0,216.9 259.0,219.9 V250 Z" fill="#257de0"/><text x="229.0" y="211.9" fill="#191919" font-size="11" text-anchor="middle" font-family="-apple-system,system-ui,sans-serif">269</text><path d="M261.0,250 V160.5 Q261.0,157.5 264.0,157.5 H318.0 Q321.0,157.5 321.0,160.5 V250 Z" fill="#f47230"/><text x="291.0" y="152.5" fill="#191919" font-size="11" text-anchor="middle" font-family="-apple-system,system-ui,sans-serif">751</text><text x="260.0" y="268.0" fill="#666666" font-size="11" text-anchor="middle" font-family="-apple-system,system-ui,sans-serif">4MB files × 256</text><text x="260.0" y="284.0" fill="#666666" font-size="11" text-anchor="middle" font-family="-apple-system,system-ui,sans-serif"></text></svg> <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 470 310" width="470" height="310"><rect width="470" height="310" rx="8" fill="#ffffff" stroke="#e7e7e7"/><text x="16.0" y="26.0" fill="#191919" font-size="14" text-anchor="start" font-family="-apple-system,system-ui,sans-serif" font-weight="600">512KB files × 2,048</text><text x="16.0" y="44.0" fill="#666666" font-size="11" text-anchor="start" font-family="-apple-system,system-ui,sans-serif">Chunk 512 KB, 2000 readers. Dotted line: limit 256 MiB.</text><rect x="16" y="56" width="12" height="12" rx="2" fill="#257de0"/><text x="34.0" y="66.0" fill="#666666" font-size="11" text-anchor="start" font-family="-apple-system,system-ui,sans-serif">std::fs reader</text><rect x="146" y="56" width="12" height="12" rx="2" fill="#f47230"/><text x="164.0" y="66.0" fill="#666666" font-size="11" text-anchor="start" font-family="-apple-system,system-ui,sans-serif">tokio::fs reader</text><line x1="70" x2="450" y1="250.0" y2="250.0" stroke="#c2c2c2"/><text x="64.0" y="254.0" fill="#666666" font-size="11" text-anchor="end" font-family="-apple-system,system-ui,sans-serif">0</text><line x1="70" x2="450" y1="219.2" y2="219.2" stroke="#efefef"/><text x="64.0" y="223.2" fill="#666666" font-size="11" text-anchor="end" font-family="-apple-system,system-ui,sans-serif">250</text><line x1="70" x2="450" y1="188.4" y2="188.4" stroke="#efefef"/><text x="64.0" y="192.4" fill="#666666" font-size="11" text-anchor="end" font-family="-apple-system,system-ui,sans-serif">500</text><line x1="70" x2="450" y1="157.6" y2="157.6" stroke="#efefef"/><text x="64.0" y="161.6" fill="#666666" font-size="11" text-anchor="end" font-family="-apple-system,system-ui,sans-serif">750</text><line x1="70" x2="450" y1="126.8" y2="126.8" stroke="#efefef"/><text x="64.0" y="130.8" fill="#666666" font-size="11" text-anchor="end" font-family="-apple-system,system-ui,sans-serif">1,000</text><line x1="70" x2="450" y1="96.0" y2="96.0" stroke="#efefef"/><text x="64.0" y="100.0" fill="#666666" font-size="11" text-anchor="end" font-family="-apple-system,system-ui,sans-serif">1,250</text><text x="64.0" y="86.0" fill="#666666" font-size="11" text-anchor="end" font-family="-apple-system,system-ui,sans-serif">MiB</text><line x1="70" x2="450" y1="218.5" y2="218.5" stroke="#999999" stroke-width="1.5" stroke-dasharray="2 3"/><path d="M199.0,250 V220.4 Q199.0,217.4 202.0,217.4 H256.0 Q259.0,217.4 259.0,220.4 V250 Z" fill="#257de0"/><text x="229.0" y="212.4" fill="#191919" font-size="11" text-anchor="middle" font-family="-apple-system,system-ui,sans-serif">265</text><path d="M261.0,250 V111.7 Q261.0,108.7 264.0,108.7 H318.0 Q321.0,108.7 321.0,111.7 V250 Z" fill="#f47230"/><text x="291.0" y="103.7" fill="#191919" font-size="11" text-anchor="middle" font-family="-apple-system,system-ui,sans-serif">1,147</text><text x="260.0" y="268.0" fill="#666666" font-size="11" text-anchor="middle" font-family="-apple-system,system-ui,sans-serif">512KB files × 2,048</text><text x="260.0" y="284.0" fill="#666666" font-size="11" text-anchor="middle" font-family="-apple-system,system-ui,sans-serif"></text></svg>
 
@@ -40,25 +49,31 @@
 
 ## Numbers
 
-| Files | Total | Files count | Limit (MiB) | std peak (MiB) | tokio peak (MiB) | tokio - std (MiB) |
-| --- | --- | ---: | ---: | ---: | ---: | ---: |
-| 128MB | 256MB | 2 | 1024 | 289 | 290 | +1 |
-| 128MB | 256MB | 2 | 256 | 256 | 260 | +4 |
-| 128MB | 1GB | 8 | 1024 | 1,088 | 1,040 | -48 |
-| 128MB | 1GB | 8 | 256 | 256 | 273 | +16 |
-| 128MB | 5GB | 40 | 1024 | 1,058 | 1,107 | +50 |
-| 128MB | 5GB | 40 | 256 | 257 | 336 | +80 |
-| 512KB | 256MB | 512 | 1024 | 221 | 422 | +201 |
-| 512KB | 256MB | 512 | 256 | 220 | 420 | +200 |
-| 512KB | 1GB | 2,048 | 1024 | 225 | 425 | +200 |
-| 512KB | 1GB | 2,048 | 256 | 223 | 423 | +200 |
-| 512KB | 5GB | 10,240 | 1024 | 236 | 437 | +201 |
-| 512KB | 5GB | 10,240 | 256 | 236 | 437 | +201 |
-| 16KB | 1GB | 65,536 | 1024 | 95 | 109 | +14 |
-| 16KB | 1GB | 65,536 | 256 | 95 | 110 | +14 |
-| 16KB | 5GB | 327,680 | 1024 | 325 | 371 | +46 |
-| 16KB | 5GB | 327,680 | 256 | 325 | 372 | +46 |
-| 512B | 256MB | 524,288 | 1024 | 435 | 498 | +63 |
-| 512B | 256MB | 524,288 | 256 | 435 | 498 | +64 |
-| 512B | 1GB | 2,097,152 | 1024 | 1,733 | 1,987 | +255 |
-| 512B | 1GB | 2,097,152 | 256 | 1,732 | 1,987 | +255 |
+All runs: 1GB total, max_memory_used_mb 256, 100 Mbps.
+
+| Files | Files count | Chunk | Readers | std peak (MiB) | tokio peak (MiB) | tokio - std (MiB) | tokio read buffers alive at peak |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 128MB | 8 | 32 MB | 400 | 256 | 273 | +16 | - |
+| 4MB | 256 | 2 MB | 400 | 269 | 751 | +482 | 247 × 2 MiB = 494 MiB |
+| 512KB | 2,048 | 512 KB | 2000 | 265 | 1,147 | +882 | 1,776 × 512 KB = 888 MiB |
+| 16KB | 65,536 | 32 MB | 400 | 95 | 110 | +14 | - |
+| 512B | 2,097,152 | 32 MB | 400 | 1,732 | 1,987 | +255 | - |
+
+Changes from the default config:
+
+- 4MB files: chunk_read_size_kb 2048 (2 MB).
+- 512KB files: chunk_read_size_kb 512 (512 KB), reader_threads 2000.
+- 128MB, 16KB and 512B files: none.
+
+All other runs (limit 1024, 256MB and 5GB totals, 512KB files with 32 MB chunks): `data/benchmark-results/memory-report-full/`.
+
+## Why tokio::fs uses more memory
+
+- `tokio::fs::File` does not read into your buffer directly. It reads on a blocking thread into its own buffer, then copies into yours. That buffer is min(read size, 2 MiB) and stays with the file until the file is closed.
+- So the extra memory is about: open files that have done a read × min(chunk size, 2 MiB). It does not grow with total size.
+- max_memory_used_mb does not count it, so tokio can go over the limit by that amount.
+- Examples from this data: 4MB files with 2 MB chunks: 247 buffers × 2 MiB = 494 MiB. 512KB files with 2000 readers: 1,776 buffers × 512 KB = 888 MiB.
+- std::fs (read_exact in spawn_blocking) reads straight into the chunk buffer, so it has no extra buffer.
+- 4MB files match this: each file keeps its 2 MiB buffer while it waits for memory for its second chunk.
+- 512KB files were worse than expected (at most +256 MiB expected). The buffers live about 52 s on average vs 21 s for a chunk, and 1,776 of 2,048 were alive at the peak, so they seem to stay alive after their file is done. Why is not confirmed yet; it may be tied to the reader keeping finished tasks in its JoinSet.
+- Total time was the same (86 s) for std and tokio in both tests.
