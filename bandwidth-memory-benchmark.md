@@ -53,11 +53,16 @@ All runs: 1GB total, max_memory_used_mb 256, 100 Mbps.
 
 | Files | Files count | Chunk | Readers | std peak (MiB) | tokio peak (MiB) | tokio - std (MiB) | tokio read buffers alive at peak |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| 128MB | 8 | 32 MB | 400 | 256 | 273 | +16 | - |
+| 128MB | 8 | 32 MB | 400 | 256 | 273 | +16 | 8 × 2 MiB = 16 MiB |
 | 4MB | 256 | 2 MB | 400 | 269 | 751 | +482 | 247 × 2 MiB = 494 MiB |
 | 512KB | 2,048 | 512 KB | 2000 | 265 | 1,147 | +882 | 1,776 × 512 KB = 888 MiB |
-| 16KB | 65,536 | 32 MB | 400 | 95 | 110 | +14 | - |
-| 512B | 2,097,152 | 32 MB | 400 | 1,732 | 1,987 | +255 | - |
+| 16KB | 65,536 | 32 MB | 400 | 95 | 110 | +14 | 400 × 16 KB = 6.3 MiB |
+| 512B | 2,097,152 | 32 MB | 400 | 1,732 | 1,987 | +255 | 2 × 512 B = 1 KB |
+
+How "tokio read buffers alive at peak" is calculated: from the tokio run's dhat profile (`.dhat.json`). tokio::fs allocates its read buffer in one place, `tokio::io::blocking::Buf::read_from`. We add up all allocations whose call stack contains that function and take their count and bytes at `t-gmax` (the moment of peak memory). Each buffer is min(read size, 2 MiB), so the size per buffer is 2 MiB for 128MB and 4MB files and the file size for smaller files.
+
+- For 128MB, 4MB and 512KB files the buffers explain the tokio - std difference. For 16KB files they explain about half (6 of 14 MiB).
+- For 512B files only 2 buffers were alive at the peak, so the +255 MiB comes from somewhere else, most likely the bigger per-file tokio task kept in the JoinSet (not confirmed).
 
 Changes from the default config:
 
@@ -65,7 +70,7 @@ Changes from the default config:
 - 512KB files: chunk_read_size_kb 512 (512 KB), reader_threads 2000.
 - 128MB, 16KB and 512B files: none.
 
-All other runs (limit 1024, 256MB and 5GB totals, 512KB files with 32 MB chunks): `data/benchmark-results/memory-report-full/`.
+All other runs (limit 1024, 256MB and 5GB totals, 512KB files with 32 MB chunks).
 
 ## Why tokio::fs uses more memory
 
