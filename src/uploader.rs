@@ -40,7 +40,7 @@ pub async fn upload_files(
 
     while let Some(batch) = next_batch(&mut rx, batch_size).await {
         let (permit, waited) = acquire(&upload_slots, 1).await;
-        stats.record_waiting_upload_slot(waited);
+        stats.record_waiting_upload_slot(waited, batch.len());
 
         // Round robin
         let url = config.sas_url_pool[requests_sent % config.sas_url_pool.len()];
@@ -154,7 +154,7 @@ impl Uploader {
         stats: &UploaderStats,
     ) -> Result<(), UploaderError> {
         stats.timer.start();
-        stats.record_limiter_wait(self.limiter.acquire(data.len()).await);
+        stats.record_limiter_wait(self.limiter.acquire(data.len()).await, read_starts.len());
         let body_size = data.len();
         let call_start = Instant::now();
         let response = self.client
@@ -163,7 +163,7 @@ impl Uploader {
             .body(data)
             .send()
             .await;
-        stats.record_network_call(body_size, call_start.elapsed());
+        stats.record_network_call(body_size, call_start.elapsed(), read_starts.len());
         for read_start in read_starts {
             stats.record_read_to_sent(read_start.elapsed());
         }

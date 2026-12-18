@@ -24,6 +24,11 @@ pub struct UploaderStats {
     // Time of each chunk from the start of its read until its request is sent (added over all chunks)
     pub read_to_sent_ns: AtomicU64,
     pub read_to_sent_chunks: AtomicU64,
+    // The same waits and request time, counted once for every chunk in the request,
+    // so their per chunk averages add up to the read to sent time
+    pub chunk_upload_slot_wait_ns: AtomicU64,
+    pub chunk_limiter_wait_ns: AtomicU64,
+    pub chunk_network_call_ns: AtomicU64,
 }
 
 impl UploaderStats {
@@ -37,19 +42,23 @@ impl UploaderStats {
         (per(secs(&self.total_network_call_time_ns), files), per(self.wait_time(), files))
     }
 
-    pub fn record_waiting_upload_slot(&self, wait: Option<Duration>) {
+    // `chunks`: number of chunks in the request
+    pub fn record_waiting_upload_slot(&self, wait: Option<Duration>, chunks: usize) {
         add_wait(&self.waiting_upload_slot_ns, &self.upload_slot_waits, wait);
+        add(&self.chunk_upload_slot_wait_ns, wait.unwrap_or_default() * chunks as u32);
     }
 
-    pub fn record_limiter_wait(&self, wait: Option<Duration>) {
+    pub fn record_limiter_wait(&self, wait: Option<Duration>, chunks: usize) {
         add_wait(&self.limiter_wait_ns, &self.limiter_waits, wait);
+        add(&self.chunk_limiter_wait_ns, wait.unwrap_or_default() * chunks as u32);
     }
 
     // Time of the HTTP request only (limiter wait is recorded separately)
-    pub fn record_network_call(&self, body_size: usize, duration: Duration) {
+    pub fn record_network_call(&self, body_size: usize, duration: Duration, chunks: usize) {
         self.bytes_sent.fetch_add(body_size as u64, Ordering::Relaxed);
         self.requests.fetch_add(1, Ordering::Relaxed);
         add(&self.total_network_call_time_ns, duration);
+        add(&self.chunk_network_call_ns, duration * chunks as u32);
     }
 
     pub fn record_read_to_sent(&self, duration: Duration) {
@@ -70,10 +79,16 @@ impl UploaderStats {
     }
 
     pub fn print_brief(&self) {
-        let upload_time = secs(&self.total_network_call_time_ns);
-        let read_to_sent = secs(&self.read_to_sent_ns);
-        println!("Upload time per request:   {:.3} ms ({upload_time:.2}s total)", per(upload_time, count(&self.requests)) * 1000.0);
-        println!("Read to sent:              {:.3} ms per chunk ({read_to_sent:.2}s total)", per(read_to_sent, count(&self.read_to_sent_chunks)) * 1000.0);
+        let chunks = count(&self.read_to_sent_chunks);
+        // Per chunk: a request's time counts once for each chunk in it, so these add up to read to sent
+        // Waiting: for a free upload thread and for bandwidth
+        for (name, time) in [
+            ("Waiting:", secs(&self.chunk_upload_slot_wait_ns) + secs(&self.chunk_limiter_wait_ns)),
+            ("Upload time per request:", secs(&self.chunk_network_call_ns)),
+            ("Read to sent:", secs(&self.read_to_sent_ns)),
+        ] {
+            println!("{name:<27}{:.3} ms per chunk ({time:.2}s total)", per(time, chunks) * 1000.0);
+        }
     }
 
     pub fn print(&self) {

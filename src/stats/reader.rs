@@ -81,6 +81,9 @@ impl ReaderStats {
         let reads = self.total_chunks_read.load(Ordering::Relaxed);
         let read_time = secs(&self.read_time_ns);
         println!("Read time per Request:     {:.3} ms per read ({read_time:.2}s total)", per(read_time, reads) * 1000.0);
+        // Per chunk: chunks that did not wait count as 0
+        let wait = secs(&self.channel_send_wait_ns);
+        println!("Channel send:              {:.3} ms per chunk ({wait:.2}s total)", per(wait, reads) * 1000.0);
     }
 
     pub fn print(&self) {

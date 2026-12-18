@@ -55,10 +55,10 @@ fn uploader_stats_add_up() {
     stats.record_upload(2000);
     stats.record_upload(1000);
     stats.record_upload_failure();
-    stats.record_network_call(100, Duration::from_millis(40));
-    stats.record_limiter_wait(Some(Duration::from_millis(10)));
-    stats.record_limiter_wait(None);
-    stats.record_waiting_upload_slot(None);
+    stats.record_network_call(100, Duration::from_millis(40), 1);
+    stats.record_limiter_wait(Some(Duration::from_millis(10)), 1);
+    stats.record_limiter_wait(None, 1);
+    stats.record_waiting_upload_slot(None, 1);
 
     assert_eq!(stats.total_bytes_uploaded.load(Ordering::Relaxed), 3000);
     assert_eq!(stats.total_upload_chunks.load(Ordering::Relaxed), 2);
